@@ -128,7 +128,7 @@ test('the checkout persists credentials as before by default, and none when subm
 
 test('no other job checks out submodules or reads the token', () => {
     for (const [id, job] of Object.entries(jobBlocks(text))) {
-        if (id === 'mutate') continue
+        if (id === 'mutate' || id === 'mutate-coverage') continue
         assert.doesNotMatch(job, /submodule|mutate-submodules-token/, id)
     }
 })

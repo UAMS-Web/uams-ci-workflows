@@ -78,12 +78,24 @@ A pull request or push that changes no PHP file under `mutate-paths`, or whose c
 
    The mutants share one database, so leave `--parallel` out of a `composer mutate` that boots WordPress unless the suite gives each process a database of its own. Composer passes `--path` to every Pest command in the script, so a script with several commands mutates the changed files once for each of them on a pull request, a push or a shard. The `Check the mutation run` step reads the first command's summary only, so for such a script a timed-out mutant in a later command passes; read each `Mutations:` line the `Report the leg` step prints.
 
+7. **Run the suite once for every shard.** Each shard otherwise starts with the plugin's serial run of the whole suite under coverage, and sharding divides the mutants but not that run. `mutate-shared-coverage: true` adds one coverage job to a scheduled or dispatched run: it runs the suite under coverage once, merges the reports into one, and uploads it. Every shard downloads that report, exports its path as `PEST_MUTATE_COVERAGE_REPORT` and the seconds one serial run of the suite takes as `PEST_MUTATE_SUITE_SECONDS` (`mutate-coverage-suite-seconds`, or an estimate from the coverage commands), and runs the mutation phase against it, so no shard runs the suite. It needs a Pest mutate plugin that loads an existing report and leaves it in place (UAMS-Web/patches-pest-plugin-mutate#138), and a pin after v0.18.0.
+
+   ```yaml
+   with:
+     mutate-shards: 20
+     mutate-shared-coverage: true
+     mutate-coverage-command: vendor/bin/pest --parallel --exclude-group=serial --coverage-php="$MUTATE_COVERAGE_OUT"
+     mutate-coverage-serial-command: vendor/bin/pest --group=serial --coverage-php="$MUTATE_COVERAGE_OUT"
+   ```
+
+   Each command writes its report to the path the job puts in `MUTATE_COVERAGE_OUT`, and a command that exits 0 without writing one fails the job, naming the path. The merge fails when it holds fewer tests than the reports held together, which is what a test run by both commands would cause. The coverage job takes the `mutate` job's WordPress, submodule and PCOV setup, so the suite runs as it does in a shard. A pull request or a push mutates changed files, which a report built for another commit cannot serve, so those runs leave every job as it was. A shard whose download fails stops with the report's path in the message and never mutates without coverage.
+
 **Note:** `mutate: false` skips the job on every event, and the `mutate-ignore` job with it unless `mutate-ignore: true`. See [Inputs](Inputs.md).
 
 ## Reference
 
-- [Inputs](Inputs.md): `mutate`, `mutate-paths`, `mutate-timeout-minutes`, `mutate-full-timeout-minutes`, `mutate-shards`, `mutate-advisory`, `mutate-submodules`, `mutate-submodules-recursive`, the `mutate-submodules-token` secret, and `mutate-wordpress` with its `-version`, `-multisite`, `-database-image` and `-env` inputs.
+- [Inputs](Inputs.md): `mutate`, `mutate-paths`, `mutate-timeout-minutes`, `mutate-full-timeout-minutes`, `mutate-shards`, `mutate-advisory`, `mutate-submodules`, `mutate-submodules-recursive`, the `mutate-submodules-token` secret, `mutate-wordpress` with its `-version`, `-multisite`, `-database-image` and `-env` inputs, and `mutate-shared-coverage` with the `mutate-coverage-command`, `-serial-command` and `-timeout-minutes` inputs.
 - [Jobs](Jobs.md#pcov): how the job loads PCOV.
-- [Troubleshooting](Troubleshooting.md): the errors the shard planner, the `mutate` job and the `wordpress-integration` action print.
+- [Troubleshooting](Troubleshooting.md): the errors the shard planner, the coverage job, the `mutate` job and the `wordpress-integration` action print.
 
 <!-- cspell:ignore PCOV -->

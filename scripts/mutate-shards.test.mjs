@@ -248,7 +248,7 @@ test('the aggregate job reads mutate-plan and treats it as switched off with mut
     const jobs = jobBlocks(ciText)
     assert.match(jobs.result, /needs: \[[^\]]*\bmutate-plan\b[^\]]*\]/)
     assert.match(jobs.result, /!inputs\.mutate && 'mutate-plan '/)
-    assert.match(jobs.mutate, /needs: \[rector, phpstan, mutate-plan\]/)
+    assert.match(jobs.mutate, /needs: \[rector, phpstan, mutate-plan, mutate-coverage\]/)
     assert.match(jobs.mutate, /shard: \$\{\{ fromJSON\(needs\.mutate-plan\.outputs\.shards\) \}\}/)
 })
 
