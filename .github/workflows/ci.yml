@@ -107,7 +107,7 @@ name: CI chain
 # dispatched run the `mutate-coverage` job runs `mutate-coverage-command` (and `mutate-coverage-serial-command`, when
 # given) once, each writing a PHP coverage report to the path in `MUTATE_COVERAGE_OUT`, merges the reports with the
 # `merge-coverage` action of this repository, and uploads the result. Every `mutate` shard downloads it and exports
-# its path as `MUTATE_COVERAGE_REPORT`; the plugin patch UAMS-Web/patches-pest-plugin-mutate#138 is what makes the
+# its path as `PEST_MUTATE_COVERAGE_REPORT`, with the suite's seconds as `PEST_MUTATE_SUITE_SECONDS`; the plugin patch UAMS-Web/patches-pest-plugin-mutate#138 is what makes the
 # mutation phase load that report in place of running the suite. A report that is missing fails the shard, naming the path.
 # The job runs, as a gate only, on every event, since the `result` job fails a skipped job no input switched off; with the
 # input off, or on a pull request or a push, nothing else in it runs and each shard runs as before.
@@ -721,6 +721,7 @@ jobs:
     timeout-minutes: ${{ inputs.mutate-coverage-timeout-minutes > 360 && 360 || inputs.mutate-coverage-timeout-minutes }}
     outputs:
       shared: ${{ steps.gate.outputs.shared }}
+      suite-seconds: ${{ steps.seconds.outputs.seconds }}
     defaults:
       run:
         shell: bash
@@ -828,7 +829,9 @@ jobs:
         run: |
           mkdir -p "$(dirname "$MUTATE_COVERAGE_OUT")"
           echo "Running: $COMMAND"
+          started=$(date +%s)
           bash -c "$COMMAND"
+          echo $(( $(date +%s) - started )) > "$MUTATE_COVERAGE_OUT.seconds"
           if [ ! -s "$MUTATE_COVERAGE_OUT" ]; then
             echo "::error::mutate-coverage-command exited 0 but wrote no report to $MUTATE_COVERAGE_OUT. The command has to write a PHP coverage report there (--coverage-php=\"\$MUTATE_COVERAGE_OUT\")."
             exit 1
@@ -841,12 +844,26 @@ jobs:
           MUTATE_COVERAGE_OUT: ${{ runner.temp }}/mutate-coverage/serial.php
         run: |
           echo "Running: $COMMAND"
+          started=$(date +%s)
           bash -c "$COMMAND"
+          echo $(( $(date +%s) - started )) > "$MUTATE_COVERAGE_OUT.seconds"
           if [ ! -s "$MUTATE_COVERAGE_OUT" ]; then
             echo "::error::mutate-coverage-serial-command exited 0 but wrote no report to $MUTATE_COVERAGE_OUT. The command has to write a PHP coverage report there (--coverage-php=\"\$MUTATE_COVERAGE_OUT\")."
             exit 1
           fi
           echo "Report: $(wc -c < "$MUTATE_COVERAGE_OUT") bytes"
+      # The time the suite took under coverage, summed over the commands, which a shard hands the plugin as the suite's
+      # duration since it runs no suite of its own to measure.
+      - name: Total the suite seconds
+        id: seconds
+        if: steps.gate.outputs.shared == 'true'
+        env:
+          DIR: ${{ runner.temp }}/mutate-coverage
+        run: |
+          total=0
+          for f in "$DIR"/*.seconds; do total=$((total + $(cat "$f"))); done
+          echo "seconds=$total" >> "$GITHUB_OUTPUT"
+          echo "The suite took $total seconds under coverage."
       - name: Merge the reports
         if: steps.gate.outputs.shared == 'true'
         uses: $/.github/actions/merge-coverage
@@ -1061,12 +1078,18 @@ jobs:
         env:
           REPORT: ${{ runner.temp }}/mutate-coverage/report.php
           DOWNLOAD: ${{ steps.coverage.outcome }}
+          SUITE_SECONDS: ${{ needs.mutate-coverage.outputs.suite-seconds }}
         run: |
           if [ ! -s "$REPORT" ]; then
             echo "::error::The shared coverage report $REPORT is missing (download of the mutate-coverage-report artifact: $DOWNLOAD). This shard would mutate with no coverage, so it stops here."
             exit 1
           fi
-          echo "MUTATE_COVERAGE_REPORT=$REPORT" >> "$GITHUB_ENV"
+          if ! [[ "$SUITE_SECONDS" =~ ^[0-9]+$ ]] || [ "$SUITE_SECONDS" -lt 1 ]; then
+            echo "::error::The coverage job reported '$SUITE_SECONDS' suite seconds, which is not a whole number of 1 or more, so the mutation run has no suite time to size its limits from."
+            exit 1
+          fi
+          echo "PEST_MUTATE_COVERAGE_REPORT=$REPORT" >> "$GITHUB_ENV"
+          echo "PEST_MUTATE_SUITE_SECONDS=$SUITE_SECONDS" >> "$GITHUB_ENV"
           echo "Shared coverage report $REPORT, $(wc -c < "$REPORT") bytes: the mutation run loads it and runs no initial suite."
 
       # `--min=100` makes Pest fail the step on any survivor. The run is kept in a log

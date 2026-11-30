@@ -146,13 +146,13 @@ test('every mutate shard needs the coverage job, and the report steps run only f
     assert.equal(point.if, condition)
 })
 
-function pointAt(report) {
+function pointAt(report, seconds = '5328') {
     return scratch((dir) => {
         const path = join(dir, 'report.php')
         if (report !== null) writeFileSync(path, report)
         const envFile = join(dir, 'env')
         writeFileSync(envFile, '')
-        const r = runStep(point.run, { REPORT: posix(path), DOWNLOAD: 'success', GITHUB_ENV: posix(envFile) })
+        const r = runStep(point.run, { REPORT: posix(path), DOWNLOAD: 'success', SUITE_SECONDS: seconds, GITHUB_ENV: posix(envFile) })
         return { ...r, path: posix(path), exported: readFileSync(envFile, 'utf8') }
     })
 }
@@ -160,7 +160,7 @@ function pointAt(report) {
 test('a shard that finds the report exports its path and says it runs no initial suite', () => {
     const r = pointAt('<?php return 1;')
     assert.equal(r.status, 0, r.stderr)
-    assert.equal(r.exported.trim(), `MUTATE_COVERAGE_REPORT=${r.path}`)
+    assert.deepEqual(r.exported.trim().split(/\r?\n/), [`PEST_MUTATE_COVERAGE_REPORT=${r.path}`, 'PEST_MUTATE_SUITE_SECONDS=5328'])
     assert.match(r.stdout, /runs no initial suite/)
 })
 
@@ -171,6 +171,33 @@ test('a shard whose report is missing or empty fails, naming the path, and expor
         assert.ok(r.stdout.includes(r.path), r.stdout)
         assert.match(r.stdout, /would mutate with no coverage/)
         assert.equal(r.exported, '')
+    }
+})
+
+test('a shard with no usable suite seconds fails, naming the value, and exports nothing', () => {
+    for (const seconds of ['', '0', 'abc', '-3', '12.5']) {
+        const r = pointAt('<?php return 1;', seconds)
+        assert.equal(r.status, 1, JSON.stringify(seconds))
+        assert.ok(r.stdout.includes(`'${seconds}' suite seconds`), r.stdout)
+        assert.equal(r.exported, '')
+    }
+})
+
+const total = stepOf(text, 'mutate-coverage', 'Total the suite seconds')
+
+test('the suite steps record their seconds beside the report, and the total sums every record', () => {
+    for (const step of [suite, serial]) assert.match(step.run, /> "\$MUTATE_COVERAGE_OUT\.seconds"/)
+    assert.equal(total.if, "steps.gate.outputs.shared == 'true'")
+    assert.match(jobBlocks(text)['mutate-coverage'], /suite-seconds: \$\{\{ steps\.seconds\.outputs\.seconds \}\}/)
+    for (const [files, expected] of [[{ 'parallel.php.seconds': '5129' }, 5129], [{ 'parallel.php.seconds': '5129', 'serial.php.seconds': '199' }, 5328]]) {
+        scratch((dir) => {
+            for (const [name, value] of Object.entries(files)) writeFileSync(join(dir, name), `${value}\n`)
+            const out = join(dir, 'out')
+            writeFileSync(out, '')
+            const r = runStep(total.run, { DIR: posix(dir), GITHUB_OUTPUT: posix(out) })
+            assert.equal(r.status, 0, r.stderr)
+            assert.equal(readFileSync(out, 'utf8').trim(), `seconds=${expected}`)
+        })
     }
 })
 
