@@ -41,7 +41,11 @@ past `1.0.0` follows ordinary semver.
 **The pre-release flag (`--prerelease`) is the repository's decision too, and the default is a
 full release.** A repository that has recorded nothing publishes every release without the flag,
 `0.x` included. A repository opts in only by recording it, and only where its code runs on no
-production site. The flag does not change what Composer resolves; it changes whether GitHub can
+production site. **One case is allowed beyond that limit: a staged candidate channel.** A
+repository whose decision record describes one may flag a release, where each flagged release is a
+candidate run on a named install before it is promoted to a full release, and the record names how
+promotion happens. The flag then means "candidate, not yet promoted", not "0.x" and not
+"unfinished". The flag does not change what Composer resolves; it changes whether GitHub can
 mark a release as the latest. What a tag *is* differs by repository, and that decides what a breaking
 change means there.
 
