@@ -9,6 +9,7 @@ One entry per error a run prints. Each heading names what the reader sees; the e
 - [mutate-shards is not a whole number](#mutate-shards-is-not-a-whole-number)
 - [mutate-submodules names a path that is not a submodule](#mutate-submodules-names-a-path-that-is-not-a-submodule)
 - [The WordPress integration environment did not start](#the-wordpress-integration-environment-did-not-start)
+- [The shared coverage report is missing or was not written](#the-shared-coverage-report-is-missing-or-was-not-written)
 - [No tracked PHP file to shard](#no-tracked-php-file-to-shard)
 - [A path the shard list or --path cannot carry](#a-path-the-shard-list-or---path-cannot-carry)
 - [HEAD is not a merge commit](#head-is-not-a-merge-commit)
@@ -93,6 +94,18 @@ env holds a line that is not NAME=value: <line>
 **Cause:** the `wordpress-integration` action, which the `mutate` job runs when `mutate-wordpress` is `true`, could not stand up what the suite needs. The fourth line means the image could not be pulled or run. The fifth follows the container's last log lines; it also appears when `mutate-wordpress-env` names a database the container does not hold.
 
 **Fix:** the first two lines are answered with `mutate-wordpress-version`, the third in the caller's `.github/actions/setup/action.yml`, the fourth with `mutate-wordpress-database-image`, the others in `mutate-wordpress-env`. See [Jobs](Jobs.md#wordpress-integration-environment).
+
+## The shared coverage report is missing or was not written
+
+```
+mutate-coverage-command exited 0 but wrote no report to <path>. The command has to write a PHP coverage report there (--coverage-php="$MUTATE_COVERAGE_OUT").
+The shared coverage report <path> is missing (download of the mutate-coverage-report artifact: <outcome>). This shard would mutate with no coverage, so it stops here.
+The merged report holds <n> test(s), but the reports held <m> together
+```
+
+**Cause:** the first line comes from the `mutate-coverage` job: the command exited 0 without writing a report to the path in `MUTATE_COVERAGE_OUT`. The second comes from a `mutate` shard: the coverage job did not upload `mutate-coverage-report`, or its one-day retention had passed when a re-run started. The third is the merge: a test appears in both reports, so the two commands select overlapping tests.
+
+**Fix:** pass `--coverage-php="$MUTATE_COVERAGE_OUT"` in the command, make the two commands select disjoint tests (`--exclude-group=serial` and `--group=serial`), and re-run the whole workflow rather than one shard. See [Running the full mutation pass](Running-the-full-mutation-pass.md).
 
 ## No tracked PHP file to shard
 

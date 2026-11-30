@@ -48,6 +48,10 @@ See [Choosing runners for each job](Choosing-runners-for-each-job.md).
 | `mutate-wordpress-multisite` | string | empty | `true` exports `WP_MULTISITE=1` and `false` exports `WP_MULTISITE=0`. Empty exports neither and leaves the choice to the suite. `false` does not override a suite that defines `WP_TESTS_MULTISITE` or `MULTISITE` as true. Added after v0.17.0. |
 | `mutate-wordpress-database-image` | string | `mysql:8.0` | The image of the database container, a `mysql` or `mariadb` tag. Added after v0.17.0. |
 | `mutate-wordpress-env` | string | empty | More variables to export for the suite, one `NAME=value` a line. The log shows them, so they are not for secrets. Added after v0.17.0. |
+| `mutate-shared-coverage` | boolean | `false` | On a scheduled or dispatched run, produce one PHP coverage report of the whole suite in the `mutate-coverage` job and have every `mutate` shard load it, in place of each shard running the suite under coverage first. Needs a Pest mutate plugin that loads an existing report (UAMS-Web/patches-pest-plugin-mutate#138). Added after v0.18.0. |
+| `mutate-coverage-command` | string | `vendor/bin/pest --parallel --exclude-group=serial --coverage-php="$MUTATE_COVERAGE_OUT"` | The command the coverage job runs first. It has to write a PHP coverage report to the path in `MUTATE_COVERAGE_OUT`. Added after v0.18.0. |
+| `mutate-coverage-serial-command` | string | empty | A second command, for tests that cannot run in parallel, writing its own report to `MUTATE_COVERAGE_OUT`. The two reports are merged into one. Empty runs no second command. Added after v0.18.0. |
+| `mutate-coverage-timeout-minutes` | number | `180` | The timeout of the `mutate-coverage` job, clamped to `360`. Added after v0.18.0. |
 
 The `mutate` job also takes one secret, passed by name with `secrets:` beside `with:`. `secrets: inherit` cannot supply it, because a repository or organization secret's name cannot hold a hyphen.
 

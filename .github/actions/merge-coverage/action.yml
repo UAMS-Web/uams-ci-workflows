@@ -1,0 +1,32 @@
+name: Merge PHP coverage reports
+description: Merge PHP coverage reports, as `--coverage-php` writes them, into one, and fail when the merged report holds fewer tests than the reports held together. Linux. Run it after the caller's Composer install, in the directory that holds `vendor/`.
+
+# The `mutate-coverage` job of `.github/workflows/ci.yml` runs this when its caller passes `mutate-shared-coverage: true`
+# (UAMS-Web/uams-ci-workflows#82), to join the report of the tests that run in parallel and the report of the tests
+# that cannot. The script uses `SebastianBergmann\CodeCoverage`, which the caller's PHPUnit or Pest install provides, so
+# this action installs nothing.
+
+inputs:
+  reports:
+    description: The reports to merge, one path a line, relative to the workspace or absolute. At least one.
+    required: true
+  output:
+    description: The path the merged report is written to.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Merge the reports
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        OUTPUT: ${{ inputs.output }}
+      run: |
+        reports=()
+        while IFS= read -r line; do
+          line=${line%$'\r'}
+          [ -n "$line" ] && reports+=("$line")
+        done <<< "$REPORTS"
+        if [ "${#reports[@]}" -eq 0 ]; then echo "::error::The reports input names no report"; exit 1; fi
+        php -d memory_limit=-1 "$GITHUB_ACTION_PATH/merge-coverage.php" "$OUTPUT" "${reports[@]}"

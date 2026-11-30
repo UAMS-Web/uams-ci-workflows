@@ -15,6 +15,7 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `phpstan` | PHPStan | Linux only | always on |
 | `mutate-ignore` | Mutation annotations (none inert) | all three | `mutate` or `mutate-ignore` |
 | `mutate-plan` | Plan the mutation shards | Linux only | `mutate` |
+| `mutate-coverage` | Coverage report for the mutation shards | `ubuntu-latest` only | `mutate` |
 | `mutate` | Mutation score (changed files, with PCOV) | `ubuntu-latest` only, whatever the inputs | `mutate` |
 | `pest` | Pest | all three | `pest` |
 | `encoding-guard` | Encoding guard | Linux only | `encoding-guard` |
