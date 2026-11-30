@@ -218,6 +218,10 @@ on:
         description: A second command the mutate-coverage job runs after the first, for tests that cannot run in parallel, writing a second report to the path in MUTATE_COVERAGE_OUT. The two reports are merged into one. Empty runs no second command.
         type: string
         default: ''
+      mutate-coverage-suite-seconds:
+        description: The seconds one serial run of the whole suite takes, which every mutate shard hands the plugin as PEST_MUTATE_SUITE_SECONDS to size each mutant's time limit. 0, the default, estimates it from the coverage commands: the first command's seconds times the runner's CPUs, plus the serial command's seconds. That overstates a parallel run's serial work, which only lengthens the limit; pass a measured figure to set it.
+        type: number
+        default: 0
       mutate-coverage-timeout-minutes:
         description: The timeout, in minutes, of the mutate-coverage job, clamped to GitHub's 360-minute maximum. The measured coverage run of UAMS-Web/uams-statamic takes about 89 minutes on 4 CPUs.
         type: number
@@ -852,18 +856,28 @@ jobs:
             exit 1
           fi
           echo "Report: $(wc -c < "$MUTATE_COVERAGE_OUT") bytes"
-      # The time the suite took under coverage, summed over the commands, which a shard hands the plugin as the suite's
-      # duration since it runs no suite of its own to measure.
+      # The seconds one serial run of the whole suite takes, which a shard hands the plugin as the suite's duration
+      # since it runs no suite of its own to measure: `mutate-coverage-suite-seconds` when given, otherwise an estimate
+      # of the serial work, the first command's seconds times the runner's CPUs plus the serial command's seconds.
       - name: Total the suite seconds
         id: seconds
         if: steps.gate.outputs.shared == 'true'
         env:
           DIR: ${{ runner.temp }}/mutate-coverage
+          GIVEN: ${{ inputs.mutate-coverage-suite-seconds }}
         run: |
-          total=0
-          for f in "$DIR"/*.seconds; do total=$((total + $(cat "$f"))); done
+          if [ "$GIVEN" -gt 0 ] 2>/dev/null; then
+            echo "seconds=$GIVEN" >> "$GITHUB_OUTPUT"
+            echo "mutate-coverage-suite-seconds names $GIVEN seconds for one serial run of the suite."
+            exit 0
+          fi
+          processes=${PROCESSES:-$(nproc)}
+          parallel=$(cat "$DIR/parallel.php.seconds")
+          serial=0
+          if [ -f "$DIR/serial.php.seconds" ]; then serial=$(cat "$DIR/serial.php.seconds"); fi
+          total=$((parallel * processes + serial))
           echo "seconds=$total" >> "$GITHUB_OUTPUT"
-          echo "The suite took $total seconds under coverage."
+          echo "Estimated serial seconds for the suite: $parallel s x $processes CPUs + $serial s = $total."
       - name: Merge the reports
         if: steps.gate.outputs.shared == 'true'
         uses: $/.github/actions/merge-coverage

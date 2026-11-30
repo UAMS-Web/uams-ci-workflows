@@ -185,20 +185,30 @@ test('a shard with no usable suite seconds fails, naming the value, and exports 
 
 const total = stepOf(text, 'mutate-coverage', 'Total the suite seconds')
 
-test('the suite steps record their seconds beside the report, and the total sums every record', () => {
+test('the suite steps record their seconds beside the report, and the total turns them into serial seconds', () => {
     for (const step of [suite, serial]) assert.match(step.run, /> "\$MUTATE_COVERAGE_OUT\.seconds"/)
     assert.equal(total.if, "steps.gate.outputs.shared == 'true'")
     assert.match(jobBlocks(text)['mutate-coverage'], /suite-seconds: \$\{\{ steps\.seconds\.outputs\.seconds \}\}/)
-    for (const [files, expected] of [[{ 'parallel.php.seconds': '5129' }, 5129], [{ 'parallel.php.seconds': '5129', 'serial.php.seconds': '199' }, 5328]]) {
+    // Seconds of serial work: the first command's seconds times the processes, plus the serial command's seconds.
+    const cases = [
+        [{ 'parallel.php.seconds': '5129' }, '0', 20516],
+        [{ 'parallel.php.seconds': '5129', 'serial.php.seconds': '199' }, '0', 20715],
+        [{ 'parallel.php.seconds': '5129', 'serial.php.seconds': '199' }, '9755', 9755],
+    ]
+    for (const [files, given, expected] of cases) {
         scratch((dir) => {
             for (const [name, value] of Object.entries(files)) writeFileSync(join(dir, name), `${value}\n`)
             const out = join(dir, 'out')
             writeFileSync(out, '')
-            const r = runStep(total.run, { DIR: posix(dir), GITHUB_OUTPUT: posix(out) })
+            const r = runStep(total.run, { DIR: posix(dir), GITHUB_OUTPUT: posix(out), GIVEN: given, PROCESSES: '4' })
             assert.equal(r.status, 0, r.stderr)
-            assert.equal(readFileSync(out, 'utf8').trim(), `seconds=${expected}`)
+            assert.equal(readFileSync(out, 'utf8').trim(), `seconds=${expected}`, JSON.stringify([files, given]))
         })
     }
+})
+
+test('mutate-coverage-suite-seconds is a number that defaults to 0, which means estimate', () => {
+    assert.deepEqual(inputs['mutate-coverage-suite-seconds'], { type: 'number', default: 0 })
 })
 
 test('the download tolerates its own failure so the next step can name the missing report', () => {
