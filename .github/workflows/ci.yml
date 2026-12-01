@@ -86,8 +86,12 @@ name: CI chain
 # own `ci.yml` (the caller template shows one). Any other event, and a pushed commit with no parent, mutates everything.
 #
 # Two inputs serve a caller that turns mutation on before its score can gate merges (UAMS-Web/uams-ci-workflows#68).
-# `mutate-advisory: true` runs the `mutate` job, every shard of it, and keeps its result out of the `result` job:
-# the job still reports its own status, and `result` prints a warning for it in place of failing. The `mutate-plan`
+# `mutate-advisory: true` runs the `mutate` job, every shard of it, and keeps its result out of the `result` job and
+# out of the caller's call job (UAMS-Web/uams-ci-workflows#87): `mutate` carries `continue-on-error` under it, so a
+# failing shard still reports its own check as failed, with its annotation, while `needs.mutate.result` reads
+# `success` for `result` and for the call job, which a caller's aggregate job and ruleset then see as green. `result`
+# prints its warning only for a result `continue-on-error` does not turn into `success`, a `skipped` or `cancelled`
+# shard. The `mutate-plan`
 # job still gates: it fails on a setup error (a `mutate-shards` value that is not a count, no tracked PHP file under
 # `mutate-paths`, a path the shard list cannot carry), not on a score. `mutate-submodules` names the caller's
 # submodules the `mutate` job checks out, by path, and `mutate-submodules-recursive` adds the ones nested in them. A
@@ -900,6 +904,9 @@ jobs:
     name: Mutation score (changed files, with PCOV) (${{ matrix.os }}${{ matrix.shard.of > 1 && format(', shard {0} of {1}', matrix.shard.n, matrix.shard.of) || '' }})
     if: inputs.mutate
     needs: [rector, phpstan, mutate-plan, mutate-coverage]
+    # Under `mutate-advisory` a failing shard keeps its own failed check but leaves the call job `success`, which is
+    # what a caller's aggregate job reads (UAMS-Web/uams-ci-workflows#87). Without it the input is false and a failure fails the call.
+    continue-on-error: ${{ inputs.mutate-advisory }}
     # Legs: Ubuntu only, whatever the caller passes. A Windows leg scored mutants the tests never detect as killed (UAMS-Web/uams-ci-workflows#13), so `all-platform-jobs`, `windows-jobs` and `linux-only` do not reach this matrix.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1753,7 +1760,9 @@ jobs:
     steps:
       # `skipped` and `cancelled` fail as well as `failure`, except that an optional job its input
       # switched off is `skipped` by design, and a job named in ADVISORY (`mutate` under `mutate-advisory`)
-      # is reported with a warning whatever its result (UAMS-Web/uams-ci-workflows#68).
+      # is reported with a warning whatever its result (UAMS-Web/uams-ci-workflows#68). A failed advisory `mutate` reads
+# `success` here, since it carries `continue-on-error` (#87), so the warning covers what that setting leaves: a
+# `skipped` or `cancelled` result.
       - name: Every needed job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
