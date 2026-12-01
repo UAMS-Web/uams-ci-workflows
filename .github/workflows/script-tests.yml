@@ -13,6 +13,10 @@ name: Script tests
 # The `merge-coverage` job runs `scripts/merge-coverage.test.mjs` against phpunit/php-code-coverage 14, installed here
 # and not in this repository, since the `tests` job's Node run skips it without that package
 # (UAMS-Web/uams-ci-workflows#82).
+#
+# The `yaml-parse` job parses every workflow and composite action file. A plain scalar holding a colon and a space
+# is a YAML error that GitHub reports only as a run with no jobs, so v0.19.0 shipped a `ci.yml` no caller could use
+# and nothing here failed. The job proves it can fail first: a file with that mistake planted must not parse.
 
 on:
   pull_request:
@@ -20,9 +24,8 @@ on:
       - 'scripts/**'
       - '.github/actions/wordpress-integration/**'
       - '.github/actions/merge-coverage/**'
-      - '.github/workflows/ci.yml'
-      - '.github/workflows/runner-legs.yml'
-      - '.github/workflows/script-tests.yml'
+      - '.github/actions/**'
+      - '.github/workflows/*.yml'
 
 permissions:
   contents: read
@@ -38,6 +41,40 @@ jobs:
         with:
           node-version: '22'
       - run: node --test scripts/*.test.mjs
+
+  yaml-parse:
+    name: Workflow and action files parse
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Parse every file
+        run: |
+          python3 - <<'PY'
+          import glob, sys, yaml
+
+          bad = "key:\n  description: one clause: the next\n"
+          try:
+              yaml.safe_load(bad)
+          except yaml.YAMLError:
+              print("control: a plain scalar holding a colon and a space is rejected")
+          else:
+              sys.exit("control failed: the planted colon and space parsed, so this job cannot detect the mistake")
+
+          files = sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/actions/*/action.yml"))
+          if not files:
+              sys.exit("no workflow or action file found")
+          failed = 0
+          for path in files:
+              try:
+                  with open(path, encoding="utf-8") as handle:
+                      yaml.safe_load(handle)
+              except yaml.YAMLError as error:
+                  failed += 1
+                  print(f"::error file={path}::{path} does not parse: {error}")
+          print(f"{len(files)} files read, {failed} failed")
+          sys.exit(1 if failed else 0)
+          PY
 
   wordpress-integration:
     name: WordPress integration action (${{ matrix.mode }}, ${{ matrix.image }}, ${{ matrix.user }}${{ matrix.password && ' with a password' || '' }})

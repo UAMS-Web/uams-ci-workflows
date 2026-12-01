@@ -219,7 +219,7 @@ on:
         type: string
         default: ''
       mutate-coverage-suite-seconds:
-        description: The seconds one serial run of the whole suite takes, which every mutate shard hands the plugin as PEST_MUTATE_SUITE_SECONDS to size each mutant's time limit. 0, the default, estimates it from the coverage commands: the first command's seconds times the runner's CPUs, plus the serial command's seconds. That overstates a parallel run's serial work, which only lengthens the limit; pass a measured figure to set it.
+        description: The seconds one serial run of the whole suite takes, which every mutate shard hands the plugin as PEST_MUTATE_SUITE_SECONDS to size each mutant's time limit. 0, the default, estimates it from the coverage commands as the first command's seconds times the runner's CPUs, plus the serial command's seconds. That overstates a parallel run's serial work, which only lengthens the limit; pass a measured figure to set it.
         type: number
         default: 0
       mutate-coverage-timeout-minutes:
