@@ -1,4 +1,4 @@
-Written against v0.17.0.
+Written against v0.19.0.
 
 Several jobs are off until the caller passes `true` for the input of the same name. Most run a command the caller names in a `<job>-command` input. A job switched off reports `skipped`, and `Chain result` accepts that skip; a job switched on and skipped for any other reason fails the chain.
 
@@ -17,6 +17,7 @@ Several jobs are off until the caller passes `true` for the input of the same na
    | `phpcs` | the WordPress security sniffs after a locked Composer install | `phpcs-command` (`composer test:phpcs`) |
    | `guard` | a check that no tracked path looks like a secret or personal data | `guard-patterns` (extra patterns, none) |
    | `dev-lint` | `php -l` on every PHP file under the development PHP | `dev-lint-exclude` (paths to skip, none) |
+   | `changed-tests` | a pull request's changed test files against the base branch's source, reporting each file | `changed-tests-paths` (`tests`) |
 
 2. **Switch each on, and name a command where it has no default.** A job switched on with an empty command fails with `<job> is on but <job>-command is empty`.
 
