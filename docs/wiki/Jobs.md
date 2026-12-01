@@ -27,6 +27,7 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `phpcs` | phpcs (WordPress security sniffs) | Linux only | `phpcs` |
 | `guard` | Guard against tracked secrets or personal data | Linux only | `guard` |
 | `dev-lint` | PHP lint (development PHP) | Linux only | `dev-lint` |
+| `changed-tests` | Changed tests against base | Linux only | `changed-tests` |
 | `result` | Chain result | `ubuntu-latest` | always runs (`if: always()`) |
 
 A check name is followed by its runner, `(<operating system>)`, and a mutation shard adds `, shard <n> of <count>`. Called from a caller's `checks` job, each reports as `checks / <check name> (<operating system>)`.
