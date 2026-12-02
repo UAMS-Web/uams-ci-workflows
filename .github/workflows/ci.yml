@@ -1164,6 +1164,60 @@ jobs:
           echo "Leg $((SHARD_ID + 1)) of $SHARD_OF ($MODE): $files file(s) named"
           sed "s/$(printf '\033')\[[0-9;]*m//g" mutate.log | grep -E 'Mutations for|Mutations:|Score:|Duration:' || echo "mutate.log holds no summary line"
 
+      # Where the mutants that did not die are, per file, in the job summary (UAMS-Web/uams-ci-workflows#89). Pest prints
+      # an untested (surviving) or uncovered mutant as `UNTESTED|UNCOVERED <path>  > Line N: Mutator - ID: ...` in its
+      # closing summary, and a timed-out one only as `t Line N: Mutator` under the `RUN <path>` heading of its file, so the
+      # first two are read from the summary blocks and the third from the headings. A compact printer prints neither
+      # heading nor line, which leaves timed-out mutants to the totals; the note under the table says how many. This step
+      # only reads the log: what fails the run is the check step above and `--min=100`.
+      - name: Summarize the mutants that did not die
+        if: always() && steps.select.outputs.mode != 'none'
+        env:
+          SHARD_ID: ${{ matrix.shard.id }}
+          SHARD_OF: ${{ matrix.shard.of }}
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          if [ ! -f mutate.log ]; then echo "This leg wrote no mutate.log, so there is no table to build."; exit 0; fi
+          clean=$(sed "s/$(printf '\033')\[[0-9;]*m//g" mutate.log | tr -d '\r')
+          rows=$(printf '%s\n' "$clean" | awk -v ws="$WORKSPACE/" '
+            function rel(p) { if (index(p, ws) == 1) p = substr(p, length(ws) + 1); return p }
+            /^[ \t]*RUN[ \t]+/ { file = $0; sub(/^[ \t]*RUN[ \t]+/, "", file); file = rel(file); next }
+            /^[ \t]*t Line [0-9]+:/ { if (file != "") { t[file]++; seen[file] = 1 }; next }
+            /^[ \t]*(UNTESTED|UNCOVERED)[ \t]+.*> Line [0-9]+:/ {
+              kind = $1; p = $0
+              sub(/^[ \t]*(UNTESTED|UNCOVERED)[ \t]+/, "", p); sub(/[ \t]+> Line [0-9]+:.*$/, "", p); p = rel(p)
+              if (kind == "UNTESTED") u[p]++; else c[p]++
+              seen[p] = 1; next
+            }
+            END { for (f in seen) printf "%d\t%s\t%d\t%d\t%d\n", u[f] + c[f] + t[f], f, u[f], c[f], t[f] }
+          ' | sort -t "$(printf '\t')" -k1,1nr -k2,2)
+          timeouts=$(printf '%s\n' "$clean" | sed -n 's/.*[^0-9]\([0-9][0-9]*\) timeout.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')
+          {
+            printf '### Mutants that did not die (leg %s of %s)\n\n' "$((SHARD_ID + 1))" "$SHARD_OF"
+            if [ -n "$rows" ]; then
+              printf '| File | Untested (survived) | Uncovered | Timed out |\n| --- | ---: | ---: | ---: |\n'
+              printf '%s\n' "$rows" | awk -F '\t' '{ printf "| `%s` | %d | %d | %d |\n", $2, $3, $4, $5; U += $3; C += $4; T += $5 } END { printf "| **Total** | **%d** | **%d** | **%d** |\n", U, C, T }'
+            else
+              echo "No untested, uncovered or timed-out mutant is listed in this leg's log."
+            fi
+            listed=$(printf '%s\n' "$rows" | awk -F '\t' '{ t += $5 } END { print t + 0 }')
+            if [ "$timeouts" -gt "$listed" ]; then
+              printf '\n%s timed-out mutant(s) in the totals have no file in the log, because Pest printed no `RUN` heading for them.\n' "$((timeouts - listed))"
+            fi
+            printf '\nThe full log is the `mutate-log-%s` artifact.\n' "$((SHARD_ID + 1))"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+
+      # The whole log, from every leg and whether the leg passed or failed, so a run needs no second pass to list the
+      # mutants (UAMS-Web/uams-ci-workflows#89). Named by the leg's number, which the job's own name carries too.
+      - name: Keep the mutation log
+        if: always() && steps.select.outputs.mode != 'none'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutate-log-${{ matrix.shard.n }}
+          path: mutate.log
+          if-no-files-found: warn
+          retention-days: 14
+
   pest:
     name: Pest (${{ matrix.os }})
     if: inputs.pest
