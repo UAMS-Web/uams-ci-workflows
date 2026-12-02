@@ -90,6 +90,10 @@ A pull request or push that changes no PHP file under `mutate-paths`, or whose c
 
    Each command writes its report to the path the job puts in `MUTATE_COVERAGE_OUT`, and a command that exits 0 without writing one fails the job, naming the path. The merge fails when it holds fewer tests than the reports held together, which is what a test run by both commands would cause. The coverage job takes the `mutate` job's WordPress, submodule and PCOV setup, so the suite runs as it does in a shard. A pull request or a push mutates changed files, which a report built for another commit cannot serve, so those runs leave every job as it was. A shard whose download fails stops with the report's path in the message and never mutates without coverage.
 
+8. **Read which files hold the mutants that did not die.** Every `mutate` shard, passing or failing, uploads its whole log as the artifact `mutate-log-<shard number>` and writes a table to its job summary with one row per file: the untested (surviving), uncovered and timed-out mutants it holds, and a total. A run with none shows no rows. A full pass therefore needs no second run to list them. It needs a pin after v0.19.2 and no input.
+
+   Pest names each untested and uncovered mutant, with its file and line, in the closing lines of its output, and a timed-out one only under the heading of its file. When a Pest printer in compact mode leaves a timed-out mutant without a file, a note under the table gives how many, and the artifact holds the log either way. The table reads the log and changes nothing about what fails a run.
+
 **Note:** `mutate: false` skips the job on every event, and the `mutate-ignore` job with it unless `mutate-ignore: true`. See [Inputs](Inputs.md).
 
 ## Reference
