@@ -10,6 +10,7 @@ One entry per error a run prints. Each heading names what the reader sees; the e
 - [mutate-submodules names a path that is not a submodule](#mutate-submodules-names-a-path-that-is-not-a-submodule)
 - [The WordPress integration environment did not start](#the-wordpress-integration-environment-did-not-start)
 - [The shared coverage report is missing or was not written](#the-shared-coverage-report-is-missing-or-was-not-written)
+- [The mutation run left the working tree changed](#the-mutation-run-left-the-working-tree-changed)
 - [No tracked PHP file to shard](#no-tracked-php-file-to-shard)
 - [A path the shard list or --path cannot carry](#a-path-the-shard-list-or---path-cannot-carry)
 - [HEAD is not a merge commit](#head-is-not-a-merge-commit)
@@ -106,6 +107,18 @@ The merged report holds <n> test(s), but the reports held <m> together
 **Cause:** the first line comes from the `mutate-coverage` job: the command exited 0 without writing a report to the path in `MUTATE_COVERAGE_OUT`. The second comes from a `mutate` shard: the coverage job did not upload `mutate-coverage-report`, or its one-day retention had passed when a re-run started. The third is the merge: a test appears in both reports, so the two commands select overlapping tests.
 
 **Fix:** pass `--coverage-php="$MUTATE_COVERAGE_OUT"` in the command, make the two commands select disjoint tests (`--exclude-group=serial` and `--group=serial`), and re-run the whole workflow rather than one shard. See [Running the full mutation pass](Running-the-full-mutation-pass.md).
+
+## The mutation run left the working tree changed
+
+```
+The mutation run left the working tree changed. Each path below is modified or untracked now and was not before the run:
+   M <path>
+  ?? <path>
+```
+
+**Cause:** the run wrote into the checkout. A mutation run changes code in memory only, so a path listed here is a file a tool in the caller's `composer mutate` script, or the suite under it, wrote: a cache directory the caller does not ignore, a generated file, or a source file a test rewrites. `mutate.log` is the run's own output and is never listed. Paths that were already modified or untracked before the run are not blamed; they print as a warning.
+
+**Fix:** add the path to the caller's `.gitignore` when it is a cache or an output, or stop the script or test that writes it. See [Running the full mutation pass](Running-the-full-mutation-pass.md).
 
 ## No tracked PHP file to shard
 
