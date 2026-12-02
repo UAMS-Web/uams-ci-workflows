@@ -97,7 +97,9 @@ const namesFor = (inputs) => {
     return Object.values(live.jobs).flatMap((job) => {
         const want = expectedRunners(job, all)
         if (want === 'off') return []
-        return want.map((os) => `checks / ${job.name.replace(/\$\{\{\s*matrix\.os\s*\}\}/g, os).replace(/\$\{\{.*?\}\}/g, '')}`)
+        // A name that states the run's mode (UAMS-Web/uams-ci-workflows#91) reads as a pull request's, 'changed files'; the shard
+        // suffix expression is empty for one shard.
+        return want.map((os) => `checks / ${job.name.replace(/\$\{\{\s*matrix\.os\s*\}\}/g, os).replace(/\$\{\{[^}]*github\.event_name[^}]*\}\}/g, 'changed files').replace(/\$\{\{.*?\}\}/g, '')}`)
     })
 }
 const liveFindings = (names, inputs = {}) => compareLegs(live, inputs, names).findings

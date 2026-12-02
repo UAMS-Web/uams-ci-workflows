@@ -901,7 +901,7 @@ jobs:
           compression-level: 6
 
   mutate:
-    name: Mutation score (changed files, with PCOV) (${{ matrix.os }}${{ matrix.shard.of > 1 && format(', shard {0} of {1}', matrix.shard.n, matrix.shard.of) || '' }})
+    name: Mutation score (${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'changed files' || 'full pass' }}, with PCOV) (${{ matrix.os }}${{ matrix.shard.of > 1 && format(', shard {0} of {1}', matrix.shard.n, matrix.shard.of) || '' }})
     if: inputs.mutate
     needs: [rector, phpstan, mutate-plan, mutate-coverage]
     # Under `mutate-advisory` a failing shard keeps its own failed check but leaves the call job `success`, which is
@@ -1001,6 +1001,16 @@ jobs:
           installed=$(php -r 'echo PHP_VERSION;')
           echo "PHP pinned: $PINNED, installed: $installed"
           case "$PINNED" in none|"$installed") ;; *) echo "::warning::config.platform.php pins $PINNED but the runner installed $installed; setup-php installs the newest patch of a minor" ;; esac
+
+      # The versions of the two packages that decide what a mutation run does, beside the PHP and PCOV lines above
+      # (UAMS-Web/uams-ci-workflows#91). A package Composer does not know is reported, not failed on: the run fails on its own then.
+      - name: Report the Pest versions
+        shell: bash
+        run: |
+          for package in pestphp/pest pestphp/pest-plugin-mutate; do
+            version=$(composer show --no-ansi "$package" 2>/dev/null | sed -n 's/^versions *: \* *//p' | head -n 1 || true)
+            echo "$package: ${version:-not installed}"
+          done
 
       # On a pull request or a push, mutate only the PHP files under mutate-paths that it adds,
       # changes or renames, read from HEAD against its first parent: the merge commit on a pull
@@ -1113,6 +1123,14 @@ jobs:
           echo "PEST_MUTATE_SUITE_SECONDS=$SUITE_SECONDS" >> "$GITHUB_ENV"
           echo "Shared coverage report $REPORT, $(wc -c < "$REPORT") bytes: the mutation run loads it and runs no initial suite."
 
+      # What the working tree holds before the run, so the step after it can name what the run itself changed or added
+      # (UAMS-Web/uams-ci-workflows#91). `mutate.log` is the run's own output and is left out of both.
+      - name: Record the working tree
+        if: steps.select.outputs.mode != 'none'
+        run: |
+          git status --porcelain --untracked-files=all -- . ':(exclude)mutate.log' | sort > "$RUNNER_TEMP/tree-before.txt"
+          echo "The working tree holds $(grep -c . "$RUNNER_TEMP/tree-before.txt" || true) modified or untracked path(s) before the run."
+
       # `--min=100` makes Pest fail the step on any survivor. The run is kept in a log
       # because a run that mutated nothing is a setup failure that Pest's exit status
       # reports or not depending on its version and `ignore_min_score_on_zero_mutations`.
@@ -1131,6 +1149,30 @@ jobs:
             composer mutate -- --min=100 2>&1 | tee mutate.log
           fi
 
+      # Fails the job when the run changed or added a file, naming each path (UAMS-Web/uams-ci-workflows#91). A run mutates
+      # in memory, so a path that appears is a tool writing into the tree, which the next job step or a re-run then reads. Only
+      # what is new since `Record the working tree` counts, so a caller whose setup leaves a path behind is told, not failed.
+      # A path already modified before the run and modified again shows the same status line and is not seen.
+      - name: Check the working tree is clean
+        if: always() && steps.select.outputs.mode != 'none'
+        run: |
+          if [ ! -f "$RUNNER_TEMP/tree-before.txt" ]; then
+            echo "No working tree was recorded before the run, so there is nothing to compare."
+            exit 0
+          fi
+          git status --porcelain --untracked-files=all -- . ':(exclude)mutate.log' | sort > "$RUNNER_TEMP/tree-after.txt"
+          added=$(comm -13 "$RUNNER_TEMP/tree-before.txt" "$RUNNER_TEMP/tree-after.txt")
+          before=$(grep -c . "$RUNNER_TEMP/tree-before.txt" || true)
+          if [ -n "$added" ]; then
+            echo "::error::The mutation run left the working tree changed. Each path below is modified or untracked now and was not before the run:"
+            printf '%s\n' "$added" | sed 's/^/  /'
+            exit 1
+          fi
+          if [ "$before" -gt 0 ]; then
+            echo "::warning::$before path(s) were already modified or untracked before the run, so the caller's setup leaves the tree dirty; the run itself changed nothing."
+          fi
+          echo "The working tree is as it was before the run: no path was changed or added."
+
       # Reads the log, not the exit status: fails on zero mutants, and on any untested,
       # uncovered, pending or timed-out mutant. Runs even when the step above failed, so the
       # log's own account of the failure is printed; it reads the first summary in the log only, so a `composer mutate`
@@ -1138,6 +1180,9 @@ jobs:
       # One exception: changed files that exist, mutated with PCOV loaded, that produce zero
       # mutants hold no code a mutator changes (an interface, say), which is a pass. Zero
       # mutants on a full run, or with no PCOV, still fails.
+      # The script lists each untested and uncovered mutant again after its `FAIL` lines. Pest has printed every one of them
+      # in the log above, with its diff, so that second list is left out and a count says how many (UAMS-Web/uams-ci-workflows#91);
+      # the script's own status is the step's, through pipefail.
       - name: Check the mutation run
         if: always() && steps.select.outputs.mode != 'none'
         env:
@@ -1148,7 +1193,10 @@ jobs:
             echo "The changed files produced no mutants: they hold no code a mutator changes, so there is nothing to test."
             exit 0
           fi
-          php .claude/skills/pest-testing/scripts/check-mutation-run.php mutate.log
+          php .claude/skills/pest-testing/scripts/check-mutation-run.php mutate.log 2>&1 | awk '
+            /^ +(UNTESTED|UNCOVERED) .*> Line [0-9]+: .* - ID: [0-9a-f]+ *$/ { dropped++; next }
+            { print }
+            END { if (dropped > 0) printf "%d untested or uncovered mutant(s) are listed once, with their diffs, in the Run mutation testing output above, and per file in the job summary.\n", dropped }'
 
       # What this leg did, in one place, so a caller can re-balance the shards from a single run (UAMS-Web/uams-ci-workflows#62).
       - name: Report the leg
@@ -1163,6 +1211,22 @@ jobs:
           if [ -n "$PATHS" ]; then files=$(printf '%s\n' "$PATHS" | tr ',' '\n' | grep -c .); fi
           echo "Leg $((SHARD_ID + 1)) of $SHARD_OF ($MODE): $files file(s) named"
           sed "s/$(printf '\033')\[[0-9;]*m//g" mutate.log | grep -E 'Mutations for|Mutations:|Score:|Duration:' || echo "mutate.log holds no summary line"
+          # The first `Duration:` after `Tests:` is the base suite and the first after `Score:` is the mutation phase. Mutants that
+          # ran take far longer than the suite that started them; a ratio near 1 says they were skipped (UAMS-Web/uams-ci-workflows#91).
+          sed "s/$(printf '\033')\[[0-9;]*m//g" mutate.log | tr -d '\r' | awk '
+            function secs(s) { gsub(/,/, "", s); sub(/s$/, "", s); return s }
+            /^[ \t]*Tests:/ { intests = 1; next }
+            /^[ \t]*Score:/ { inscore = 1; next }
+            /^[ \t]*Duration:/ {
+              if (intests && base == "") { base = secs($2); intests = 0 }
+              else if (inscore && mutation == "") { mutation = secs($2); inscore = 0 }
+              next
+            }
+            END {
+              if (base != "" && mutation != "" && base + 0 > 0) printf "Durations: base suite %ss, mutation phase %ss, ratio %.1f\n", base, mutation, mutation / base
+              else if (mutation != "") printf "Durations: no base suite in this log, mutation phase %ss\n", mutation
+              else print "Durations: the log holds no mutation phase duration"
+            }'
 
       # Where the mutants that did not die are, per file, in the job summary (UAMS-Web/uams-ci-workflows#89). Pest prints
       # an untested (surviving) or uncovered mutant as `UNTESTED|UNCOVERED <path>  > Line N: Mutator - ID: ...` in its

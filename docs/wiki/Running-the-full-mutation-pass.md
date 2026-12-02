@@ -94,6 +94,8 @@ A pull request or push that changes no PHP file under `mutate-paths`, or whose c
 
    Pest names each untested and uncovered mutant, with its file and line, in the closing lines of its output, and a timed-out one only under the heading of its file. When a Pest printer in compact mode leaves a timed-out mutant without a file, a note under the table gives how many, and the artifact holds the log either way. The table reads the log and changes nothing about what fails a run.
 
+9. **Prove what the pass ran from its own log.** Each `mutate` shard prints the Pest and `pest-plugin-mutate` versions beside PHP and PCOV, and its `Report the leg` step prints the base-suite duration, the mutation duration and their ratio. A ratio near 1 says the mutants did not run. The check is named `Mutation score (full pass, with PCOV)` on a scheduled or dispatched run and `Mutation score (changed files, with PCOV)` on a pull request or a push. A step compares the working tree with how it was before the run and fails, naming each path, when the run changed a tracked file or added one; a caller whose setup already leaves paths behind gets a warning for those and no failure. `Check the mutation run` lists each untested and uncovered mutant once, in Pest's own output with its diff, and prints a count where the checker's second copy was. It needs a pin after v0.19.2.
+
 **Note:** `mutate: false` skips the job on every event, and the `mutate-ignore` job with it unless `mutate-ignore: true`. See [Inputs](Inputs.md).
 
 ## Reference
