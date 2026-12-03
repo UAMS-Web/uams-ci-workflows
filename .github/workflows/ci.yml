@@ -1240,6 +1240,7 @@ jobs:
           SHARD_ID: ${{ matrix.shard.id }}
           SHARD_OF: ${{ matrix.shard.of }}
           WORKSPACE: ${{ github.workspace }}
+          SELECTED_PATHS: ${{ steps.select.outputs.paths }}
         run: |
           if [ ! -f mutate.log ]; then echo "This leg wrote no mutate.log, so there is no table to build."; exit 0; fi
           clean=$(sed "s/$(printf '\033')\[[0-9;]*m//g" mutate.log | tr -d '\r')
@@ -1256,6 +1257,18 @@ jobs:
             END { for (f in seen) printf "%d\t%s\t%d\t%d\t%d\n", u[f] + c[f] + t[f], f, u[f], c[f], t[f] }
           ' | sort -t "$(printf '\t')" -k1,1nr -k2,2)
           timeouts=$(printf '%s\n' "$clean" | sed -n 's/.*[^0-9]\([0-9][0-9]*\) timeout.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')
+          # One line per `RUN` heading, from the per-mutant lines under it (UAMS-Web/uams-ci-workflows#96): file, tested, untested, uncovered, timed out.
+          # The counting stops at the closing summary, whose diffs also start with `-`. The compact printer writes no heading, so it gives no line.
+          perfile=$(printf '%s\n' "$clean" | awk -v ws="$WORKSPACE/" '
+            function rel(p) { if (index(p, ws) == 1) p = substr(p, length(ws) + 1); return p }
+            /^[ \t]*RUN[ \t]+/ { file = $0; sub(/^[ \t]*RUN[ \t]+/, "", file); file = rel(file); inrun = 1; seen[file] = 1; next }
+            /^[ \t]*(UNTESTED|UNCOVERED)[ \t]/ || /^[ \t]*Mutations:/ { inrun = 0; next }
+            inrun && /^[ \t]*(✓|⨯|-|t) Line [0-9]+:/ {
+              if ($1 == "✓") a[file]++; else if ($1 == "⨯") b[file]++; else if ($1 == "-") c[file]++; else d[file]++
+              next
+            }
+            END { for (f in seen) printf "%s\t%d\t%d\t%d\t%d\n", f, a[f], b[f], c[f], d[f] }
+          ' | sort)
           {
             printf '### Mutants that did not die (leg %s of %s)\n\n' "$((SHARD_ID + 1))" "$SHARD_OF"
             if [ -n "$rows" ]; then
@@ -1267,6 +1280,20 @@ jobs:
             listed=$(printf '%s\n' "$rows" | awk -F '\t' '{ t += $5 } END { print t + 0 }')
             if [ "$timeouts" -gt "$listed" ]; then
               printf '\n%s timed-out mutant(s) in the totals have no file in the log, because Pest printed no `RUN` heading for them.\n' "$((timeouts - listed))"
+            fi
+            printf '\n### Mutants per file (leg %s of %s)\n\n' "$((SHARD_ID + 1))" "$SHARD_OF"
+            if [ -n "$perfile" ]; then
+              printf '| File | Mutants | Tested | Untested (survived) | Uncovered | Timed out | Score |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n'
+              printf '%s\n' "$perfile" | awk -F '\t' '{ n = $2 + $3 + $4 + $5; printf "| `%s` | %d | %d | %d | %d | %d | %.2f%% |\n", $1, n, $2, $3, $4, $5, $2 * 100 / n; N += n; A += $2; B += $3; C += $4; D += $5 }
+                END { printf "| **Total** | **%d** | **%d** | **%d** | **%d** | **%d** | **%.2f%%** |\n", N, A, B, C, D, A * 100 / N }'
+              printf '\nThe score is the tested mutants over all of them, as Pest counts it, so a timed-out mutant is not a tested one.\n'
+              missing=$(printf '%s' "$SELECTED_PATHS" | tr ',' '\n' | awk 'NF' | awk 'NR == FNR { m[$0] = 1; next } !($0 in m)' <(printf '%s\n' "$perfile" | cut -f1) -)
+              if [ -n "$missing" ]; then
+                printf '\nNot measured: these files were selected for this leg and the log has no mutants for them, so they are not clean.\n\n'
+                printf '%s\n' "$missing" | awk '{ printf "- `%s`\n", $0 }'
+              fi
+            else
+              echo "Per-file totals are not available: this leg's log has no \`RUN <path>\` heading, which the compact printer does not write. Run the leg without \`COLLISION_PRINTER_COMPACT\`."
             fi
             printf '\nThe full log is the `mutate-log-%s` artifact.\n' "$((SHARD_ID + 1))"
           } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
