@@ -98,6 +98,13 @@ name: CI chain
 # private submodule needs the `mutate-submodules-token` secret, passed by name, since the job's own token reads only
 # the calling repository.
 #
+# The `mutate` job cannot say which test file kills a mutant (UAMS-Web/uams-ci-workflows#95), so a caller's closing
+# record states the killing files as not measured. Measured with pestphp/pest v5.3.7, pestphp/pest-plugin-mutate v5.0.2
+# and uams-web/patches-pest-plugin-mutate v1.5.1: Pest prints a tested mutant as its line and mutator alone, with `-vvv`
+# as well, and each mutant's child run writes its own JUnit report, which the plugin reads only to confirm that a test
+# ran and then deletes, so no log or option keeps the failing test's name. The job's summary therefore reports the
+# per-file totals and score of #96 and nothing about killers.
+#
 # `mutate-wordpress: true` serves a caller whose `composer mutate` boots WordPress (UAMS-Web/uams-ci-workflows#78). Once
 # the job has files to mutate, it runs the composite action `.github/actions/wordpress-integration` of this repository
 # before `composer mutate`: a database container, a WordPress download, the Composer install under `tests/Integration`
