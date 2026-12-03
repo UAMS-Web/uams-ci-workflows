@@ -12,9 +12,10 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { chainText } from './workflow-text.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ciText = readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+const ciText = chainText().replace(/\r\n/g, '\n')
 
 const STEP = /^ {6}- name: Summarize the mutants that did not die\n(?: {8}.*\n)*? {8}run: \|\n((?: {10}.*\n| *\n)+)/m
 const stepMatch = ciText.match(STEP)

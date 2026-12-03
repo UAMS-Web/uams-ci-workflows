@@ -9,11 +9,13 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { parseWorkflow, parseCallerInputs, compareLegs, expectedRunners } from './check-runner-legs.mjs'
+import { parseWorkflow, parseCallerInputs, compareLegs, expectedRunners, nestedReader } from './check-runner-legs.mjs'
 
 const isTrue = (value) => String(value).toLowerCase() === 'true'
 
 const here = dirname(fileURLToPath(import.meta.url))
+const root = join(here, '..')
+const ciText = () => readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8')
 const fixtures = join(here, 'fixtures', 'runner-legs')
 const workflowPath = join(fixtures, 'ci-v0.10.1.yml')
 const callerPath = join(fixtures, 'template-7b964ac-ci.yml')
@@ -90,7 +92,7 @@ test('linux-only takes the three-runner jobs to ubuntu-latest, and the old linux
 // The workflow this repository publishes, where a caller that passes no leg input runs every job on `ubuntu-latest`
 // only (UAMS-Web/uams-ci-workflows#70). Check run names are built from each job's own name and the runners the
 // classification expects, so each combination of inputs is compared with a run that did exactly what it asked.
-const live = parseWorkflow(readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8'))
+const live = parseWorkflow(ciText(), nestedReader(root))
 
 const namesFor = (inputs) => {
     const all = { ...live.defaults, ...inputs }
@@ -190,7 +192,7 @@ test('a gate written as an expression, and list and boolean inputs in any case, 
 })
 
 test('a gate of two inputs joined by || is off only when both are false', () => {
-    const live = parseWorkflow(readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8'))
+    const live = parseWorkflow(ciText(), nestedReader(root))
     const job = live.jobs['mutate-ignore']
     const d = live.defaults
     assert.deepEqual(job.gates, ['mutate', 'mutate-ignore'])
@@ -202,7 +204,7 @@ test('a gate of two inputs joined by || is off only when both are false', () => 
 })
 
 test('every job in the workflow this repository publishes is classified', () => {
-    const live = parseWorkflow(readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8'))
+    const live = parseWorkflow(ciText(), nestedReader(root))
     const ids = Object.keys(live.jobs)
     assert.ok(ids.length >= 18, `read ${ids.length} jobs`)
     assert.deepEqual(ids.filter((id) => !live.jobs[id].classification), [])

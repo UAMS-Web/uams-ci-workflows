@@ -9,9 +9,10 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { timeoutExpression, timeoutFor, declaredInput } from './mutate-timeout.mjs'
+import { chainText } from './workflow-text.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const text = readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
+const text = chainText()
 
 // What a caller that passes nothing gets: each input at its declared default.
 const defaults = {

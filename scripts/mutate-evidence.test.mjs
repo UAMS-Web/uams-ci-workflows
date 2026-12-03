@@ -11,9 +11,10 @@ import { tmpdir } from 'node:os'
 import { join, dirname, delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { chainText } from './workflow-text.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ciText = readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+const ciText = chainText().replace(/\r\n/g, '\n')
 
 // The `run: |` script of a step of the `mutate` job, with the 10-space indent removed, or null.
 function stepScript(name) {

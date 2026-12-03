@@ -11,9 +11,10 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { planScript, selectScript } from './mutate-shards.mjs'
 import { jobBlocks } from './php-pin.mjs'
+import { chainText } from './workflow-text.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ciText = readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
+const ciText = chainText()
 const script = planScript(ciText)
 
 const SINGLE = [{ id: 0, n: 1, of: 1, paths: '' }]
@@ -244,11 +245,11 @@ test('no expression in the workflow uses an arithmetic operator', () => {
     assert.deepEqual(offenders, [])
 })
 
-test('the aggregate job reads mutate-plan and treats it as switched off with mutate', () => {
+test('the aggregate job reads the mutation job and treats it as switched off with mutate and mutate-ignore', () => {
     const jobs = jobBlocks(ciText)
-    assert.match(jobs.result, /needs: \[[^\]]*\bmutate-plan\b[^\]]*\]/)
-    assert.match(jobs.result, /!inputs\.mutate && 'mutate-plan '/)
-    assert.match(jobs.mutate, /needs: \[rector, phpstan, mutate-plan, mutate-coverage\]/)
+    assert.match(jobs.result, /needs: \[[^\]]*\bmutation\b[^\]]*\]/)
+    assert.match(jobs.result, /\(!inputs\.mutate && !inputs\.mutate-ignore\) && 'mutation '/)
+    assert.match(jobs.mutate, /needs: \[mutate-plan, mutate-coverage\]/)
     assert.match(jobs.mutate, /shard: \$\{\{ fromJSON\(needs\.mutate-plan\.outputs\.shards\) \}\}/)
 })
 

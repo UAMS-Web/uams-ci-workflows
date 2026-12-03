@@ -16,9 +16,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { chainResult, declaredInputs, declaredSecrets, defaultInputs, evaluate, runStep, stepOf, usesSteps } from './chain-result.mjs'
 import { jobBlocks } from './php-pin.mjs'
+import { chainText } from './workflow-text.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const text = readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
+const text = chainText()
 const defaults = defaultInputs(text)
 const advisory = { ...defaults, 'mutate-advisory': true }
 
@@ -33,63 +34,51 @@ test('every needed job succeeding passes, with the input off and on', () => {
     assert.equal(chainResult(text, {}, advisory).status, 0)
 })
 
-test('with the input off, a failing mutate fails the result, as before', () => {
-    const r = chainResult(text, { mutate: 'failure' }, defaults)
-    assert.equal(r.status, 1)
-    assert.match(r.stdout, /::error::mutate reported failure/)
+// The advisory keeps a failing shard out of the result inside mutate.yml (UAMS-Web/uams-ci-workflows#87, #100): the
+// `mutate` job carries `continue-on-error`, so the `mutation` job that calls it reads `success` for a failed shard
+// (measured for a nested call on a scratch run), and `result` never sees the shard's failure.
+test('the mutate job carries continue-on-error from the input, and the mutation job passes the input on', () => {
+    const jobs = jobBlocks(text)
+    assert.match(jobs.mutate, /^ {4}continue-on-error: \$\{\{ inputs\.mutate-advisory \}\}$/m)
+    assert.match(jobs.mutation, /^ {6}mutate-advisory: \$\{\{ inputs\.mutate-advisory \}\}$/m)
+    for (const id of ['mutate-plan', 'mutate-coverage', 'mutate-ignore']) assert.doesNotMatch(jobs[id], /continue-on-error/, id)
 })
 
 for (const result of ['failure', 'cancelled', 'skipped']) {
-    test(`with the input on, a mutate that reports ${result} leaves the result green and warns`, () => {
-        const r = chainResult(text, { mutate: result }, advisory)
-        assert.equal(r.status, 0, r.stdout)
-        assert.match(r.stdout, new RegExp(`::warning::mutate reported ${result}, which mutate-advisory keeps out of this result`))
-        assert.doesNotMatch(r.stdout, /::error::/)
-    })
-
-    test(`with the input off, a mutate that reports ${result} fails the result`, () => {
-        assert.equal(chainResult(text, { mutate: result }, defaults).status, 1)
+    test(`a mutation job that reports ${result} fails the result, with the input off and on`, () => {
+        for (const inputs of [defaults, advisory]) {
+            const r = chainResult(text, { mutation: result }, inputs)
+            assert.equal(r.status, 1)
+            assert.match(r.stdout, new RegExp(`::error::mutation reported ${result}`))
+        }
     })
 }
 
-test('the input keeps only mutate out: a failing pest, mutate-plan or mutate-ignore still fails the result', () => {
-    for (const id of ['pest', 'mutate-plan', 'mutate-ignore', 'phpstan']) {
+test('a failing pest, phpstan or mutation job fails the result with the input on', () => {
+    for (const id of ['pest', 'mutation', 'phpstan']) {
         const r = chainResult(text, { [id]: 'failure' }, advisory)
         assert.equal(r.status, 1, id)
         assert.match(r.stdout, new RegExp(`::error::${id} reported failure`))
     }
 })
 
-test('with the input on, a failing mutate beside a failing pest still fails, naming pest only', () => {
-    const r = chainResult(text, { mutate: 'failure', pest: 'failure' }, advisory)
-    assert.equal(r.status, 1)
-    assert.match(r.stdout, /::error::pest reported failure/)
-    assert.doesNotMatch(r.stdout, /::error::mutate reported/)
-})
-
 test('mutate: false still accepts the skip with the input off, as before', () => {
-    const off = { ...defaults, mutate: false }
-    assert.equal(chainResult(text, { mutate: 'skipped', 'mutate-plan': 'skipped', 'mutate-ignore': 'skipped' }, off).status, 0)
+    const off = { ...defaults, mutate: false, 'mutate-ignore': false }
+    assert.equal(chainResult(text, { mutation: 'skipped' }, off).status, 0)
 })
 
-test('ADVISORY names mutate only when the input is on', () => {
-    const raw = stepOf(text, 'result', 'Every needed job succeeded').env.ADVISORY
-    assert.equal(evaluate(raw, defaults), '')
-    assert.equal(evaluate(raw, advisory), 'mutate ')
+test('the mutation job is switched off only when both mutate and mutate-ignore are', () => {
+    const raw = stepOf(text, 'result', 'Every needed job succeeded').env.SWITCHED_OFF
+    const off = (inputs) => evaluate(raw, { ...defaults, ...inputs }).trim().split(/\s+/).includes('mutation')
+    assert.equal(off({ mutate: false, 'mutate-ignore': false }), true)
+    assert.equal(off({ mutate: false, 'mutate-ignore': true }), false)
+    assert.equal(off({ mutate: true, 'mutate-ignore': false }), false)
 })
 
-test('control: with the advisory line taken out of the step, the input no longer keeps a failure out', () => {
-    const line = '            if [[ " $ADVISORY" == *" $id "* ]]; then echo "::warning::$id reported $result, which mutate-advisory keeps out of this result"; continue; fi\n'
-    const without = text.replace(line, '')
+test('control: without continue-on-error on the mutate job the advisory test no longer matches', () => {
+    const without = text.replace('    continue-on-error: ${{ inputs.mutate-advisory }}\n', '')
     assert.notEqual(without, text)
-    assert.equal(chainResult(without, { mutate: 'failure' }, advisory).status, 1)
-})
-
-test('control: with the ADVISORY expression pointed at pest, a failing mutate fails again', () => {
-    const wrong = text.replace("ADVISORY: ${{ inputs.mutate-advisory && 'mutate ' || '' }}", "ADVISORY: ${{ inputs.mutate-advisory && 'pest ' || '' }}")
-    assert.notEqual(wrong, text)
-    assert.equal(chainResult(wrong, { mutate: 'failure' }, advisory).status, 1)
-    assert.equal(chainResult(wrong, { pest: 'failure' }, advisory).status, 0)
+    assert.doesNotMatch(jobBlocks(without).mutate, /continue-on-error: \$\{\{ inputs\.mutate-advisory \}\}/)
 })
 
 test('the evaluator refuses an expression it does not read', () => {
@@ -128,7 +117,7 @@ test('the checkout persists credentials as before by default, and none when subm
 
 test('no other job checks out submodules or reads the token', () => {
     for (const [id, job] of Object.entries(jobBlocks(text))) {
-        if (id === 'mutate' || id === 'mutate-coverage') continue
+        if (id === 'mutate' || id === 'mutate-coverage' || id === 'mutation') continue
         assert.doesNotMatch(job, /submodule|mutate-submodules-token/, id)
     }
 })
