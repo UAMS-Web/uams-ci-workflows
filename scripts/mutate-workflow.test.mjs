@@ -5,7 +5,9 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { declaredInputs, declaredSecrets } from './chain-result.mjs'
@@ -50,4 +52,56 @@ test('control: an input dropped from the mutation job is reported', () => {
     const job = jobBlocks(ci).mutation.replace(/^ {6}mutate-paths: .*\n/m, '')
     const passed = [...job.matchAll(/^ {6}([A-Za-z0-9_-]+): \$\{\{ inputs\./gm)].map((m) => m[1])
     assert.notDeepEqual(passed.sort(), Object.keys(inner).sort())
+})
+
+// `mutate-parallel` (UAMS-Web/uams-ci-workflows#103): the step's own command is run with a stand-in `composer` that
+// prints the arguments it receives, so the test reads what the step really passes, for each mode and both values.
+const stepCommand = () => {
+    const at = mutate.indexOf('- name: Run mutation testing')
+    const run = mutate.indexOf('        run: |\n', at)
+    const body = mutate.slice(run + '        run: |\n'.length).split('\n')
+    const lines = []
+    for (const line of body) {
+        if (line !== '' && !line.startsWith('          ')) break
+        lines.push(line.slice(10))
+    }
+    return lines.join('\n')
+}
+
+const argsFor = (mode, parallel) => {
+    const dirTmp = mkdtempSync(join(tmpdir(), 'mutate-parallel-'))
+    try {
+        const script = `composer() { printf 'ARGS:%s\n' "$*"; }\n${stepCommand()}`
+        const out = spawnSync('bash', ['-c', script], {
+            cwd: dirTmp,
+            env: { ...process.env, MODE: mode, PATHS: 'src/A.php src/B.php', PARALLEL: parallel },
+            encoding: 'utf8',
+        })
+        assert.equal(out.status, 0, out.stderr)
+        return out.stdout.match(/^ARGS:(.*)$/m)[1].replace(/\r$/, '')
+    } finally {
+        rmSync(dirTmp, { recursive: true, force: true })
+    }
+}
+
+test('mutate-parallel is a boolean that defaults to false', () => {
+    assert.deepEqual(inner['mutate-parallel'], outer['mutate-parallel'])
+    assert.equal(inner['mutate-parallel'].type, 'boolean')
+    assert.equal(String(inner['mutate-parallel'].default), 'false')
+})
+
+test('with mutate-parallel false the step runs the old command in every mode', () => {
+    assert.equal(argsFor('changed', 'false'), 'mutate -- --min=100 --ignore-min-score-on-zero-mutations --path=src/A.php src/B.php')
+    assert.equal(argsFor('shard', 'false'), 'mutate -- --min=100 --ignore-min-score-on-zero-mutations --path=src/A.php src/B.php')
+    assert.equal(argsFor('full', 'false'), 'mutate -- --min=100')
+})
+
+test('with mutate-parallel true the step adds --parallel in every mode', () => {
+    assert.equal(argsFor('changed', 'true'), 'mutate -- --min=100 --ignore-min-score-on-zero-mutations --parallel --path=src/A.php src/B.php')
+    assert.equal(argsFor('shard', 'true'), 'mutate -- --min=100 --ignore-min-score-on-zero-mutations --parallel --path=src/A.php src/B.php')
+    assert.equal(argsFor('full', 'true'), 'mutate -- --min=100 --parallel')
+})
+
+test('control: the harness tells a parallel command from a serial one', () => {
+    assert.notEqual(argsFor('full', 'true'), argsFor('full', 'false'))
 })
