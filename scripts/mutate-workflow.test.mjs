@@ -105,3 +105,18 @@ test('with mutate-parallel true the step adds --parallel in every mode', () => {
 test('control: the harness tells a parallel command from a serial one', () => {
     assert.notEqual(argsFor('full', 'true'), argsFor('full', 'false'))
 })
+
+// The workflow files carry no pictographic glyph (UAMS-Web/uams-ci-workflows#105): a byte-for-byte copy of them sits where
+// the shared no-emoji check runs, so the mutant marks are matched by their bytes instead. The ranges are the ones the ticket names.
+const GLYPH = /[\u2600-\u27BF\u2A00-\u2AFF\u2B00-\u2BFF]/
+const glyphLines = (text) => text.split('\n').flatMap((line, i) => (GLYPH.test(line) ? [i + 1] : []))
+
+test('ci.yml and mutate.yml hold no pictographic glyph', () => {
+    assert.deepEqual(glyphLines(ci), [], 'ci.yml')
+    assert.deepEqual(glyphLines(mutate), [], 'mutate.yml')
+})
+
+test('control: the glyph check finds the two marks the step used to carry', () => {
+    assert.deepEqual(glyphLines('a\nb ' + String.fromCodePoint(0x2713) + ' c\n' + String.fromCodePoint(0x2A2F)), [2, 3])
+    assert.deepEqual(glyphLines('plain\ntext'), [])
+})

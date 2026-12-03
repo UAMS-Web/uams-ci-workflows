@@ -806,12 +806,15 @@ jobs:
           timeouts=$(printf '%s\n' "$clean" | sed -n 's/.*[^0-9]\([0-9][0-9]*\) timeout.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')
           # One line per `RUN` heading, from the per-mutant lines under it (UAMS-Web/uams-ci-workflows#96): file, tested, untested, uncovered, timed out.
           # The counting stops at the closing summary, whose diffs also start with `-`. The compact printer writes no heading, so it gives no line.
-          perfile=$(printf '%s\n' "$clean" | awk -v ws="$WORKSPACE/" '
+          # The tested and failed marks are written as the bytes of U+2713 and U+2A2F, so this file holds no pictographic glyph
+          # (UAMS-Web/uams-ci-workflows#105); a byte-for-byte copy of it is then free to sit where a glyph check runs.
+          tested_mark=$(printf '\342\234\223'); failed_mark=$(printf '\342\250\257')
+          perfile=$(printf '%s\n' "$clean" | awk -v ws="$WORKSPACE/" -v ok="$tested_mark" -v bad="$failed_mark" '
             function rel(p) { if (index(p, ws) == 1) p = substr(p, length(ws) + 1); return p }
             /^[ \t]*RUN[ \t]+/ { file = $0; sub(/^[ \t]*RUN[ \t]+/, "", file); file = rel(file); inrun = 1; seen[file] = 1; next }
             /^[ \t]*(UNTESTED|UNCOVERED)[ \t]/ || /^[ \t]*Mutations:/ { inrun = 0; next }
-            inrun && /^[ \t]*(✓|⨯|-|t) Line [0-9]+:/ {
-              if ($1 == "✓") a[file]++; else if ($1 == "⨯") b[file]++; else if ($1 == "-") c[file]++; else d[file]++
+            inrun && $0 ~ ("^[ \\t]*(" ok "|" bad "|-|t) Line [0-9]+:") {
+              if ($1 == ok) a[file]++; else if ($1 == bad) b[file]++; else if ($1 == "-") c[file]++; else d[file]++
               next
             }
             END { for (f in seen) printf "%s\t%d\t%d\t%d\t%d\n", f, a[f], b[f], c[f], d[f] }
