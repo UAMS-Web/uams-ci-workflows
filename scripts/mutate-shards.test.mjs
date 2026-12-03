@@ -171,8 +171,8 @@ test('a count too long to compare fails with the friendly message', () => {
 })
 
 test('a shard leg takes the zero-mutants pass only for changed files', () => {
-    assert.doesNotMatch(jobBlocks(ciText).mutate, /"\$MODE" = "shard" \]; \} && sed/)
-    assert.match(jobBlocks(ciText).mutate, /\[ "\$MODE" = "changed" \] && sed/)
+    assert.doesNotMatch(jobBlocks(ciText).mutate, /"\$MODE" = "shard" \]; \} && grep -Eq '\(\^\|\[\^0-9\]\)0 Mutations/)
+    assert.match(jobBlocks(ciText).mutate, /\[ "\$MODE" = "changed" \] && grep -Eq '\(\^\|\[\^0-9\]\)0 Mutations for 0 Files created'/)
 })
 
 // A small seeded generator, so a failure names its seed and reruns the same way.
