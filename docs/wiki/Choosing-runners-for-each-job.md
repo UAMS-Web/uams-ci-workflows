@@ -1,4 +1,4 @@
-Written against v0.20.0.
+Written against v0.21.0.
 
 Every job runs as a matrix over the operating system, and a caller that passes no leg input gets `ubuntu-latest` only for every job. GitHub runs only a few macOS jobs at once, so a caller asks for Windows or macOS for a job only when it can say why, and puts the reason beside the input. Each job carries a `# Legs:` line classifying it as **Linux only** or **all three** (`ubuntu-latest`, `windows-latest` and `macos-latest`), with the evidence for that choice; [Jobs](Jobs.md) lists each job's classification.
 
