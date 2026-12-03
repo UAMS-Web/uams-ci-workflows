@@ -1,4 +1,4 @@
-Written against v0.23.1.
+Written against v0.23.2.
 
 One entry per error a run prints. Each heading names what the reader sees; the exact log line is under it.
 
@@ -58,9 +58,9 @@ The same line is printed for `encoding-guard`, `floor-lint`, `download-archive` 
 PCOV is not loaded after setup-php coverage: pcov
 ```
 
-**Cause:** the `mutate` or `mutation-smoke` job could not load PCOV on the installed PHP.
+**Cause:** the `mutate` or `mutation-smoke` job could not load PCOV on the installed PHP. On a pin of `v0.23.1` or earlier the same message can also appear with PCOV loaded: the line just above it reads `tr: write error: Broken pipe`, and setup-php's own output in the job reads `PCOV ... enabled as coverage driver` (#110).
 
-**Fix:** check that the caller's setup action installs the same PHP minor the job read from the pin, and does not remove extensions after it. See [Jobs](Jobs.md#pcov).
+**Fix:** where the line above it reads `tr: write error: Broken pipe`, move the pin to `v0.23.2` or later. Otherwise check that the caller's setup action installs the same PHP minor the job read from the pin, and does not remove extensions after it. See [Jobs](Jobs.md#pcov).
 
 ## mutate-shards is not a whole number
 
