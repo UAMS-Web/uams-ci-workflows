@@ -20,10 +20,22 @@
 // 2 when the inputs could not be read.
 
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const ALL_RUNNERS = ['ubuntu-latest', 'windows-latest', 'macos-latest']
 const NOT_STARTED = '${{ matrix.os }}'
+
+/** A reader for the workflows `parseWorkflow` expands: `./.github/workflows/x.yml` resolved from `root`, or null when absent. */
+export function nestedReader(root) {
+    return (ref) => {
+        try {
+            return readFileSync(join(root, ref), 'utf8')
+        } catch {
+            return null
+        }
+    }
+}
 
 /** Strips matching single or double quotes around a YAML scalar. */
 function unquote(value) {
@@ -42,7 +54,7 @@ function stripComment(value) {
  * Reads the reusable workflow: each input's default, and each job's name, gates, runner and classification.
  * Line-based, for the shape ci.yml is published in: two-space job ids under `jobs:`, four-space job keys.
  */
-export function parseWorkflow(text) {
+export function parseWorkflow(text, readNested = null) {
     const lines = text.split(/\r?\n/)
     const defaults = {}
     const jobs = {}
@@ -68,6 +80,20 @@ export function parseWorkflow(text) {
         else if ((m = line.match(/^ {4}if:\s*(?:\$\{\{\s*)?(inputs\.[A-Za-z0-9_-]+(?:\s*\|\|\s*inputs\.[A-Za-z0-9_-]+)*)\s*(?:\}\})?\s*$/))) job.gates = [...m[1].matchAll(/inputs\.([A-Za-z0-9_-]+)/g)].map((g) => g[1])
         else if ((m = line.match(/^ {4}runs-on:\s*(.*)$/))) job.runsOn = unquote(m[1])
         else if ((m = line.match(/^ {4}# Legs:\s*(.*)$/))) job.legs = m[1]
+        else if ((m = line.match(/^ {4}uses:\s*(\.\/\S+)\s*$/))) job.uses = m[1]
+    }
+    // A job that calls a workflow of this repository (`uses: ./.github/workflows/x.yml`) is replaced by the called
+    // workflow's jobs, whose check runs read `<caller job> / <call job name> / <job name>` (measured on a nested call,
+    // UAMS-Web/uams-ci-workflows#100). A called job's own gate wins; one with none takes the call job's.
+    for (const call of Object.values(jobs).filter((j) => j.uses)) {
+        const nestedText = readNested ? readNested(call.uses) : null
+        if (nestedText === null) throw new Error(`job \`${call.id}\` calls ${call.uses}, which could not be read`)
+        const inner = parseWorkflow(nestedText, readNested)
+        delete jobs[call.id]
+        for (const j of Object.values(inner.jobs)) {
+            if (jobs[j.id]) throw new Error(`job id \`${j.id}\` in ${call.uses} repeats one in the calling workflow`)
+            jobs[j.id] = { ...j, name: `${call.name} / ${j.name}`, gates: j.gates.length ? j.gates : call.gates }
+        }
     }
     for (const j of Object.values(jobs)) {
         const legs = j.legs ?? ''
@@ -257,7 +283,7 @@ async function main() {
     let args, workflow, callerInputs, names
     try {
         args = parseArgs(process.argv.slice(2))
-        workflow = parseWorkflow(readFileSync(args.workflow, 'utf8'))
+        workflow = parseWorkflow(readFileSync(args.workflow, 'utf8'), nestedReader(join(dirname(args.workflow), '..', '..')))
         if (Object.keys(workflow.jobs).length === 0) throw new Error(`no jobs read from ${args.workflow}`)
         callerInputs = parseCallerInputs(readFileSync(args.caller, 'utf8'), args.callerJob)
         if (callerInputs === null) throw new Error(`no job \`${args.callerJob}\` in ${args.caller}`)

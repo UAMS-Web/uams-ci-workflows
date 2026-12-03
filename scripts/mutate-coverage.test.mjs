@@ -17,9 +17,10 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chainResult, declaredInputs, defaultInputs, runStep, stepOf } from './chain-result.mjs'
 import { jobBlocks } from './php-pin.mjs'
+import { chainText } from './workflow-text.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const text = readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
+const text = chainText()
 const defaults = defaultInputs(text)
 const inputs = declaredInputs(text)
 
@@ -83,7 +84,8 @@ test('the gate leaves the shards to run their own suite on every other event, an
 test('the job always runs with mutate and exposes the gate, so mutate has something to need', () => {
     const job = jobBlocks(text)['mutate-coverage']
     assert.match(job, /^ {4}if: inputs\.mutate$/m)
-    assert.match(job, /^ {4}needs: \[rector, phpstan\]$/m)
+    assert.doesNotMatch(job, /^ {4}needs:/m)
+    assert.match(jobBlocks(text).mutation, /^ {4}needs: \[rector, phpstan\]$/m)
     assert.match(job, /^ {6}shared: \$\{\{ steps\.gate\.outputs\.shared \}\}$/m)
     // Every step after the gate waits on it, so a run that does not share pays for the gate and nothing else. The PHP
     // pin step is the exception: it is the byte copy every PHP job carries (`php-pin.test.mjs` pins that), has no
@@ -140,7 +142,7 @@ test('the serial step runs only when a serial command is given, and each step wr
 
 test('every mutate shard needs the coverage job, and the report steps run only for a full pass that shares', () => {
     const job = jobBlocks(text).mutate
-    assert.match(job, /^ {4}needs: \[rector, phpstan, mutate-plan, mutate-coverage\]$/m)
+    assert.match(job, /^ {4}needs: \[mutate-plan, mutate-coverage\]$/m)
     const condition = "needs.mutate-coverage.outputs.shared == 'true' && steps.select.outputs.mode != 'none'"
     assert.equal(download.if, condition)
     assert.equal(point.if, condition)
@@ -226,16 +228,17 @@ test('the report the shards download is the one the coverage job uploads, by nam
 
 // The result job
 
-test('the result job needs the coverage job and accepts its skip only when mutate is off', () => {
-    assert.match(jobBlocks(text).result, /needs: \[[^\]]*\bmutate-coverage\b[^\]]*\]/)
+test('the result job needs the mutation job, which holds the coverage job, and accepts its skip only when mutate and mutate-ignore are off', () => {
+    assert.match(jobBlocks(text).result, /needs: \[[^\]]*\bmutation\b[^\]]*\]/)
     assert.equal(chainResult(text, {}, defaults).status, 0)
-    assert.equal(chainResult(text, { 'mutate-coverage': 'failure' }, defaults).status, 1)
-    assert.equal(chainResult(text, { 'mutate-coverage': 'skipped' }, defaults).status, 1)
-    const off = { ...defaults, mutate: false }
-    assert.equal(chainResult(text, { mutate: 'skipped', 'mutate-plan': 'skipped', 'mutate-coverage': 'skipped', 'mutate-ignore': 'skipped' }, off).status, 0)
+    assert.equal(chainResult(text, { mutation: 'failure' }, defaults).status, 1)
+    assert.equal(chainResult(text, { mutation: 'skipped' }, defaults).status, 1)
+    const off = { ...defaults, mutate: false, 'mutate-ignore': false }
+    assert.equal(chainResult(text, { mutation: 'skipped' }, off).status, 0)
+    assert.equal(chainResult(text, { mutation: 'skipped' }, { ...off, 'mutate-ignore': true }).status, 1)
 })
 
 test('mutate-advisory does not keep a failing coverage job out of the result', () => {
-    const r = chainResult(text, { 'mutate-coverage': 'failure' }, { ...defaults, 'mutate-advisory': true })
+    const r = chainResult(text, { mutation: 'failure' }, { ...defaults, 'mutate-advisory': true })
     assert.equal(r.status, 1)
 })

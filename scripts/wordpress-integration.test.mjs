@@ -12,11 +12,12 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { declaredInputs, stepOf } from './chain-result.mjs'
 import { jobBlocks } from './php-pin.mjs'
+import { chainText } from './workflow-text.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const action = join(root, '.github', 'actions', 'wordpress-integration')
 const actionText = readFileSync(join(action, 'action.yml'), 'utf8').replace(/\r\n/g, '\n')
-const ci = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+const ci = chainText().replace(/\r\n/g, '\n')
 
 const DB = { DB_IMAGE: 'mysql:8.0', DB_NAME: 'wordpress_tests', DB_USER: 'root', DB_PASSWORD: '', DB_PORT: '3306' }
 

@@ -12,9 +12,10 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { jobBlocks, pinScripts, pinFindings } from './php-pin.mjs'
+import { chainText } from './workflow-text.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ciText = readFileSync(join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
+const ciText = chainText()
 const jobs = jobBlocks(ciText)
 const copies = Object.entries(jobs).flatMap(([id, job]) => pinScripts(job).map((script) => ({ id, script })))
 
