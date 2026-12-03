@@ -25,7 +25,7 @@ const ESC = '\u001b'
 const bold = (text) => `${ESC}[1m${text}${ESC}[0m`
 
 // Runs the step over `log` and returns the summary it appended.
-function summarize(log, { id = 0, of = 1, workspace = WS } = {}) {
+function summarize(log, { id = 0, of = 1, workspace = WS, paths = '' } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'mutate-summary-'))
     try {
         writeFileSync(join(dir, 'mutate.log'), log)
@@ -33,7 +33,7 @@ function summarize(log, { id = 0, of = 1, workspace = WS } = {}) {
         writeFileSync(join(dir, 'summary.md'), '')
         const r = spawnSync('bash', ['-eo', 'pipefail', 'step.sh'], {
             cwd: dir,
-            env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, 'summary.md').replace(/\\/g, '/'), SHARD_ID: String(id), SHARD_OF: String(of), WORKSPACE: workspace },
+            env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, 'summary.md').replace(/\\/g, '/'), SHARD_ID: String(id), SHARD_OF: String(of), WORKSPACE: workspace, SELECTED_PATHS: paths },
             encoding: 'utf8',
         })
         if (r.error) throw r.error
@@ -70,7 +70,7 @@ test('a log with per-mutant lines gives one row per file, with the counts of eac
     assert.match(r.summary, /^\| `inc\/a\.php` \| 1 \| 2 \| 0 \|$/m)
     assert.match(r.summary, /^\| `inc\/b\.php` \| 0 \| 1 \| 1 \|$/m)
     assert.match(r.summary, /^\| \*\*Total\*\* \| \*\*1\*\* \| \*\*3\*\* \| \*\*1\*\* \|$/m)
-    assert.doesNotMatch(r.summary, /clean\.php/)
+    assert.doesNotMatch(r.summary.split('### Mutants per file')[0], /clean\.php/)
     assert.match(r.summary, /`mutate-log-2` artifact/)
 })
 
@@ -94,8 +94,9 @@ test('a log with only totals gives no rows and says so', () => {
 test('a run with no mutant that did not die shows no rows', () => {
     const r = summarize(`  3 Mutations for 1 Files created\n   RUN  ${WS}/inc/a.php\n  ✓ Line 5: IfNegated\n  ✓ Line 6: IfNegated\n  ✓ Line 7: IfNegated\n  Mutations: 3 tested\n  Score:     100.00%\n`)
     assert.equal(r.status, 0, r.stderr)
-    assert.doesNotMatch(r.summary, /^\| /m)
-    assert.match(r.summary, /No untested, uncovered or timed-out mutant is listed/)
+    const survivors = r.summary.split('### Mutants per file')[0]
+    assert.doesNotMatch(survivors, /^\| /m)
+    assert.match(survivors, /No untested, uncovered or timed-out mutant is listed/)
 })
 
 test('an empty log still gives a summary and does not fail the step', () => {
@@ -141,4 +142,57 @@ test('every mutate leg uploads its log, passing or failing, under a name carryin
     assert.match(m[1], /^ {8}uses: actions\/upload-artifact@v7$/m)
     assert.match(m[1], /^ {10}name: mutate-log-\$\{\{ matrix\.shard\.n \}\}$/m)
     assert.match(m[1], /^ {10}path: mutate\.log$/m)
+})
+
+// UAMS-Web/uams-ci-workflows#96: one row per mutated file, with its total, the counts of each kind and its score.
+const perFile = (summary) => summary.split('### Mutants per file')[1] ?? ''
+
+test('every file the leg mutated has a row, a file with no survivor too, with its counts and score', () => {
+    const r = summarize(WITH_FINDINGS)
+    const t = perFile(r.summary)
+    assert.match(t, /^\| `inc\/a\.php` \| 4 \| 1 \| 1 \| 2 \| 0 \| 25\.00% \|$/m)
+    assert.match(t, /^\| `inc\/b\.php` \| 3 \| 1 \| 0 \| 1 \| 1 \| 33\.33% \|$/m)
+    assert.match(t, /^\| `inc\/clean\.php` \| 1 \| 1 \| 0 \| 0 \| 0 \| 100\.00% \|$/m)
+    assert.match(t, /^\| \*\*Total\*\* \| \*\*8\*\* \| \*\*3\*\* \| \*\*1\*\* \| \*\*3\*\* \| \*\*1\*\* \| \*\*37\.50%\*\* \|$/m)
+    assert.doesNotMatch(t, /Not measured/)
+})
+
+test('the diff lines of the closing summary are not counted as mutants', () => {
+    const t = perFile(summarize(WITH_FINDINGS).summary)
+    assert.match(t, /`inc\/a\.php` \| 4 \|/)
+})
+
+test('a selected file with no mutants in the log is listed as not measured, and a measured one is not', () => {
+    const r = summarize(WITH_FINDINGS, { paths: 'inc/a.php,inc/never.php' })
+    const t = perFile(r.summary)
+    assert.match(t, /Not measured/)
+    assert.match(t, /^- `inc\/never\.php`$/m)
+    assert.doesNotMatch(t, /^- `inc\/a\.php`$/m)
+})
+
+test('a changed-files run is read the same way, from its own selected paths', () => {
+    const r = summarize(WITH_FINDINGS, { paths: 'inc/clean.php,inc/b.php,inc/a.php' })
+    assert.doesNotMatch(perFile(r.summary), /Not measured/)
+})
+
+test('a compact log says the per-file totals are not available and prints no per-file rows', () => {
+    const compact = `  5 Mutations for 1 Files created
+  ${'.'.repeat(3)}t.
+` + block('UNCOVERED', 'inc/a.php', 9, 'PlusToMinus', '16293dfafaab3e28') + `  Mutations: 1 uncovered, 1 timeout, 3 tested
+`
+    const t = perFile(summarize(compact, { paths: 'inc/a.php' }).summary)
+    assert.match(t, /Per-file totals are not available/)
+    assert.doesNotMatch(t, /^\| /m)
+    assert.doesNotMatch(t, /Not measured/)
+})
+
+test('a Windows log with colors gives the same per-file rows', () => {
+    const r = summarize(WITH_FINDINGS.replace(/\n/g, '\r\n').replace(/✓/g, bold('✓')))
+    assert.match(perFile(r.summary), /^\| `inc\/a\.php` \| 4 \| 1 \| 1 \| 2 \| 0 \| 25\.00% \|$/m)
+})
+
+test('a line in a closing diff that looks like a mutant line is not counted', () => {
+    const log = `  2 Mutations for 1 Files created\n   RUN  ${WS}/inc/a.php\n  ✓ Line 5: IfNegated\n  ⨯ Line 6: IfNegated\n` +
+        `  ${'-'.repeat(100)}\n   UNTESTED  ${WS}/inc/a.php  > Line 6: IfNegated - ID: abc\n  - Line 7: IfNegated\n  + Line 8: IfNegated\n  Mutations: 1 untested, 1 tested\n`
+    assert.match(perFile(summarize(log).summary), /^\| `inc\/a\.php` \| 2 \| 1 \| 1 \| 0 \| 0 \| 50\.00% \|$/m)
 })
