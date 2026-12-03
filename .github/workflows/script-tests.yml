@@ -150,4 +150,4 @@ jobs:
         run: |
           out=$(node --test scripts/merge-coverage.test.mjs 2>&1) || { printf '%s\n' "$out"; exit 1; }
           printf '%s\n' "$out" | grep -E '^# (tests|pass|fail|skipped)'
-          printf '%s\n' "$out" | grep -qE '^# skipped 0$' || { echo "::error::A merge test was skipped, so it did not run against php-code-coverage"; exit 1; }
+          grep -qE '^# skipped 0$' <<< "$out" || { echo "::error::A merge test was skipped, so it did not run against php-code-coverage"; exit 1; }

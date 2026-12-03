@@ -360,7 +360,7 @@ jobs:
       - name: Check PCOV is loaded
         if: steps.gate.outputs.shared == 'true'
         run: |
-          php -m | tr -d '\015' | grep -qix pcov || { echo "::error::PCOV is not loaded after setup-php coverage: pcov"; exit 1; }
+          php -m | tr -d '\015' | grep -ix pcov >/dev/null || { echo "::error::PCOV is not loaded after setup-php coverage: pcov"; exit 1; }
           php -r 'echo "PCOV ", phpversion("pcov"), " on PHP ", PHP_VERSION, PHP_EOL;'
       - name: Set up the WordPress integration environment
         if: steps.gate.outputs.shared == 'true' && inputs.mutate-wordpress
@@ -534,7 +534,7 @@ jobs:
           coverage: pcov
       - name: Check PCOV is loaded
         run: |
-          php -m | tr -d '\015' | grep -qix pcov || { echo "::error::PCOV is not loaded after setup-php coverage: pcov"; exit 1; }
+          php -m | tr -d '\015' | grep -ix pcov >/dev/null || { echo "::error::PCOV is not loaded after setup-php coverage: pcov"; exit 1; }
           php -r 'echo "PCOV ", phpversion("pcov"), " on PHP ", PHP_VERSION, PHP_EOL;'
       - name: Report pinned and installed PHP
         shell: bash
