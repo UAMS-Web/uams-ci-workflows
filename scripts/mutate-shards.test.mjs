@@ -297,9 +297,23 @@ test('a shard leg with no files fails rather than mutating everything', () => {
     assert.equal(r.output, '')
 })
 
-test('a one-leg matrix does not take the shard branch', () => {
+test('a one-leg matrix with no files does not take the shard branch', () => {
     const r = select({ id: '0', of: '1', paths: '' })
+    assert.equal(r.status, 0, r.stdout)
     assert.equal(r.output, 'mode=full\n')
+})
+
+// UAMS-Web/uams-ci-workflows#121: a count clamped to one file leaves a single shard that carries the file, and its
+// leg must mutate that file, not everything.
+test('a plan clamped to one file gives one leg that mutates only that file', () => {
+    const planned = plan({ shards: '2', files: { 'src/Only.php': 10 } })
+    assert.equal(planned.status, 0, planned.stderr)
+    assert.deepEqual(planned.shards, [{ id: 0, n: 1, of: 1, paths: 'src/Only.php' }])
+    const [leg] = planned.shards
+    const r = select({ id: String(leg.id), of: String(leg.of), paths: leg.paths })
+    assert.equal(r.status, 0, r.stdout)
+    assert.equal(r.output, 'mode=shard\npaths=src/Only.php\n')
+    assert.match(r.stdout, /Mutating shard 1 of 1:\nsrc\/Only\.php/)
 })
 
 // UAMS-Web/uams-ci-workflows#87: a failed advisory `mutate` shard must leave the caller's call job `success`. A job's
