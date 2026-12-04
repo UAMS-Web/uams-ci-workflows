@@ -1,4 +1,4 @@
-Written against v0.23.2.
+Written against v0.23.3.
 
 One entry per error a run prints. Each heading names what the reader sees; the exact log line is under it.
 
@@ -155,7 +155,7 @@ HEAD is not a merge commit, so the pull request's changes cannot be read.
 Tracked secret or personal-data file(s) detected:
 ```
 
-**Cause:** a tracked path matches a built-in pattern (`wp-config.php`, `.sql`, `.csv`, `.tsv`, `.xlsx`, `.env`, `.pem`, `.key`) or one in `guard-patterns`. A file named exactly `.env.example` is not reported.
+**Cause:** a tracked path matches a built-in pattern (`wp-config.php`, `.sql`, `.csv`, `.tsv`, `.xlsx`, `.env`, `.pem`, `.key`) or one in `guard-patterns`. A file named exactly `.env.example` is not reported. On a pin of `v0.23.2` or earlier it is reported; move the pin to `v0.23.3` or later.
 
 **Fix:** remove the file from the repository, and treat anything it held as exposed. A file that is genuinely safe to track needs a different name or path; the built-in patterns cannot be switched off.
 
