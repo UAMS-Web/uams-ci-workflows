@@ -318,7 +318,7 @@ on:
         type: boolean
         default: false
       guard-patterns:
-        description: Extra patterns for the guard job, extended regular expressions separated by spaces or newlines, matched against each tracked path. They add to the built-in ones (wp-config.php, .sql, .csv, .tsv, .xlsx, .env, .pem, .key) and never replace them.
+        description: Extra patterns for the guard job, extended regular expressions separated by spaces or newlines, matched against each tracked path. They add to the built-in ones (wp-config.php, .sql, .csv, .tsv, .xlsx, .env, .pem, .key) and never replace them. A tracked .env.example is the one name the built-in .env pattern lets through.
         type: string
         default: ''
       dev-lint:
@@ -1059,13 +1059,15 @@ jobs:
           if [ -z "$files" ]; then echo "::error::git ls-files listed no tracked files, so the guard checked nothing"; exit 1; fi
           echo "Checking $(printf '%s\n' "$files" | wc -l | tr -d ' ') tracked paths against: $pattern"
           status=0
-          bad=$(printf '%s\n' "$files" | grep -E -- "$pattern") || status=$?
-          if [ "$status" -eq 0 ]; then
+          matched=$(printf '%s\n' "$files" | grep -E -- "$pattern") || status=$?
+          if [ "$status" -gt 1 ]; then echo "::error::grep could not run the guard pattern (status $status): $pattern"; exit 1; fi
+          # A tracked .env.example is a template with no values, so it is not a secret; every other name the pattern matches still fails (UAMS-Web/uams-claude-skills#1006).
+          bad=$(printf '%s\n' "$matched" | grep -v -E -- '(^|/)\.env\.example$' || true)
+          if [ -n "$bad" ]; then
             echo "::error::Tracked secret or personal-data file(s) detected:"
             echo "$bad"
             exit 1
           fi
-          if [ "$status" -ne 1 ]; then echo "::error::grep could not run the guard pattern (status $status): $pattern"; exit 1; fi
           echo "No tracked path matches."
 
   dev-lint:
