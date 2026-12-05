@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { declaredInputs, declaredSecrets } from './chain-result.mjs'
+import { declaredInputs, declaredSecrets, stepOf } from './chain-result.mjs'
 import { jobBlocks } from './php-pin.mjs'
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows')
@@ -119,4 +119,43 @@ test('ci.yml and mutate.yml hold no pictographic glyph', () => {
 test('control: the glyph check finds the two marks the step used to carry', () => {
     assert.deepEqual(glyphLines('a\nb ' + String.fromCodePoint(0x2713) + ' c\n' + String.fromCodePoint(0x2A2F)), [2, 3])
     assert.deepEqual(glyphLines('plain\ntext'), [])
+})
+
+// `mutate-php-ini-values` (UAMS-Web/uams-ci-workflows#123): the two jobs that load PCOV write the caller's settings
+// and print what PHP reports for each.
+const pcovSteps = (name) => ['mutate-coverage', 'mutate'].map((id) => stepOf(mutate, id, name))
+
+test('mutate-php-ini-values is a string that defaults to empty and is passed to mutate.yml', () => {
+    assert.deepEqual(inner['mutate-php-ini-values'], outer['mutate-php-ini-values'])
+    assert.equal(inner['mutate-php-ini-values'].type, 'string')
+    assert.equal(inner['mutate-php-ini-values'].default, '')
+    assert.match(jobBlocks(ci).mutation, /^ {6}mutate-php-ini-values: \$\{\{ inputs\.mutate-php-ini-values \}\}$/m)
+})
+
+test('both Load PCOV steps write the ini values', () => {
+    for (const step of pcovSteps('Load PCOV')) {
+        assert.equal(step.with['ini-values'], '${{ inputs.mutate-php-ini-values }}')
+    }
+})
+
+test('both PCOV checks print the value PHP reports for each setting, and nothing when the input is empty', () => {
+    for (const step of pcovSteps('Check PCOV is loaded')) {
+        assert.equal(step.env.INI_VALUES, '${{ inputs.mutate-php-ini-values }}')
+        // The stand-in answers `php -m` with PCOV and echoes the name each report asks about.
+        const stub = 'php() { if [ "$1" = "-m" ]; then echo pcov; elif [ $# -eq 3 ]; then echo "asked:$3"; fi; }\n'
+        const run = (values) => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', stub + step.run], {
+            encoding: 'utf8',
+            env: { ...process.env, INI_VALUES: values },
+        })
+        const given = run('zend.assertions=1, pcre.jit=0,error_reporting = E_ALL')
+        assert.equal(given.status, 0, given.stderr)
+        assert.deepEqual(given.stdout.split('\n').filter((l) => l.startsWith('asked:')), [
+            'asked:zend.assertions',
+            'asked:pcre.jit',
+            'asked:error_reporting',
+        ])
+        const empty = run('')
+        assert.equal(empty.status, 0, empty.stderr)
+        assert.ok(!empty.stdout.includes('asked:'), empty.stdout)
+    }
 })
