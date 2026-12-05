@@ -38,7 +38,7 @@ A pull request or push that changes no PHP file under `mutate-paths`, or whose c
      mutate-full-timeout-minutes: 120
    ```
 
-   The count is clamped to the number of files and to 100. A pull request or a push still runs one job whatever this says. Each shard's check is named `... (ubuntu-latest, shard <n> of <count>)`.
+   The count is clamped to the number of files and to 100. A count clamped to one, because `mutate-paths` selects a single PHP file, still mutates only that file, which is how to confirm one file without a full pass (fixed after v0.23.3). A pull request or a push still runs one job whatever this says. Each shard's check is named `... (ubuntu-latest, shard <n> of <count>)`.
 
 4. **Run mutation without it gating merges.** Where the score is not yet expected to pass, `mutate-advisory: true` runs the job, every shard of it, and keeps its result out of `Chain result` and out of the caller's call job. Each shard's check still reports its own status, so a failing shard shows as failed with its annotation, while its result reads `success` to `Chain result` and to a caller's aggregate job. A required check on `checks / Chain result`, or on a caller job that needs the call, then stays green while mutation is red.
 
