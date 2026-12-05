@@ -1,2 +1,6 @@
 # Ephemeral worktrees (the `worktrees` rule) live inside the primary checkout.
 .claude/worktrees/
+vendor/
+composer.lock
+.phpunit.cache/
+.phpunit.result.cache

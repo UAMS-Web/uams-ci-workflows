@@ -21,3 +21,11 @@ jobs:
       mutate: true
       mutate-paths: src
       mutate-shards: 2
+  shards:
+    uses: ./.github/workflows/mutate.yml
+    with:
+      mutate: true
+      mutate-paths: src
+      mutate-shards: 2
+      mutate-parallel: true
+      mutate-php-ini-values: zend.assertions=1, pcre.jit=0
