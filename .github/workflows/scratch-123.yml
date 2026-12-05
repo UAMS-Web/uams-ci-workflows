@@ -1,0 +1,23 @@
+name: Scratch 123 ini probe
+on:
+  push:
+    branches: [scratch-123-ini]
+permissions:
+  contents: read
+jobs:
+  given:
+    uses: ./.github/workflows/mutate.yml
+    with:
+      mutate: true
+      mutate-paths: src
+      mutate-shards: 2
+      mutate-parallel: true
+      mutate-shared-coverage: true
+      mutate-coverage-command: 'rm -f /tmp/ini-probe.log; vendor/bin/pest --parallel --coverage-php="$MUTATE_COVERAGE_OUT" && echo "== what the coverage run saw" && sort /tmp/ini-probe.log | uniq -c'
+      mutate-php-ini-values: zend.assertions=1, pcre.jit=0
+  control:
+    uses: ./.github/workflows/mutate.yml
+    with:
+      mutate: true
+      mutate-paths: src
+      mutate-shards: 2

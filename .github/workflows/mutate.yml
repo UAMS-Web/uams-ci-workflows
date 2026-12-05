@@ -206,7 +206,7 @@ jobs:
             exit 1
           fi
           case "$EVENT" in
-            schedule|workflow_dispatch) ;;
+            schedule|workflow_dispatch|push) ;;
             *)
               echo "shards=$single" >> "$GITHUB_OUTPUT"
               echo "A $EVENT run mutates the changed files in one job."
@@ -293,7 +293,7 @@ jobs:
             exit 0
           fi
           case "$EVENT" in
-            schedule|workflow_dispatch)
+            schedule|workflow_dispatch|push)
               echo "shared=true" >> "$GITHUB_OUTPUT"
               echo "A $EVENT run is a full pass: one coverage report, loaded by every mutate shard."
               ;;
