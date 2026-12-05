@@ -26,6 +26,9 @@ See [Choosing runners for each job](Choosing-runners-for-each-job.md).
 | --- | --- | --- | --- |
 | `pest` | boolean | `true` | Run the `pest` job. Pass `false` where the suite runs as the caller's own jobs (private submodules, a secret, shards); the skip is accepted by `Chain result`. |
 | `pest-command` | string | `composer test` | The command the `pest` job runs. The default runs with a JUnit report and the skip-baseline and slowest-class checks that read it; any other command runs as given, and those two checks are skipped because no report is written. |
+| `pest-postgres-image` | string | `''` | A postgres image, such as `postgres:17`, that the `pest` job starts as a database service on `127.0.0.1` port `5432`, with no password. The service is Linux only, so a `pest` job that also asks for a Windows or macOS leg fails there. The `changed-tests` and `mutate` jobs get no database; a suite that needs one for them keeps those jobs in the caller. |
+| `pest-postgres-user` | string | `postgres` | The role `pest-postgres-image` creates. It has no password, because the service accepts every connection and lives only for the job. |
+| `pest-postgres-database` | string | `postgres` | The database `pest-postgres-image` creates. |
 | `share-floor-seconds` | number | `10` | Summed class time, in seconds, below which the `Slowest class` step skips its share check. `0` never skips it. |
 | `global-test-symbols` | boolean | `true` | Run the `Global test symbols` step, which guards `pest --parallel` with a script of the `pest-testing` skill. Pass `false` in a repository that does not receive that skill. |
 
