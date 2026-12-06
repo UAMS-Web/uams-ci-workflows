@@ -444,6 +444,19 @@ jobs:
       # Fails, naming the file, when a copy of a shared workflow differs from its template. A repository with no copy passes.
       - run: node .claude/skills/synced-files/scripts/check-workflow-copies.mjs
 
+      # Fails, naming each patch file, when a locked uams-web/patches-* package declares a patch that
+      # patches.lock.json does not record (UAMS-Web/uams-claude-skills#1064). A repository that locks no
+      # such package passes, and so does one that does not carry the script.
+      - name: Registered patches
+        shell: bash
+        run: |
+          script=.claude/skills/upstream-patch-lifecycle/scripts/check-registered-patches.mjs
+          if [ -f "$script" ]; then
+            node "$script"
+          else
+            echo "::notice::$script is not in this repository, so registered patches were not checked."
+          fi
+
   no-emoji:
     name: No emoji in durable records (${{ matrix.os }})
     # Legs: Linux only. It sweeps tracked prose for banned code points with Node alone; no platform branch in the script.
