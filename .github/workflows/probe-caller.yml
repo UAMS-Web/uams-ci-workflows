@@ -1,0 +1,22 @@
+name: Probe caller
+on:
+  push:
+    branches: [scratch-130-codeql]
+permissions:
+  contents: read
+jobs:
+  ignored:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: ./.github/workflows/codeql-probe.yml
+    with:
+      paths-ignore: |
+        vendored/**
+  control:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: ./.github/workflows/codeql-probe.yml
