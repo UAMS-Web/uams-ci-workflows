@@ -1,4 +1,4 @@
-Written against v0.24.0.
+Written against v0.26.0.
 
 At the end of this page a repository runs the shared CI chain on every pull request and push to `main`, and a ruleset can require one check from it, `CI`, whatever jobs the chain gains or loses later.
 

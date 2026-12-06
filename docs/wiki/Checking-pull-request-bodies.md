@@ -1,4 +1,4 @@
-Written against v0.24.0.
+Written against v0.26.0.
 
 `pr-body-checks.yml` runs the two checks that read a pull-request body. `Attribution footer` fails a body carrying the harness attribution footer or a session link. `Closing keywords` fails a body holding a closing directive across a line break, or one that leaves a linked issue unclosed. Both read the body from the API, so an edit that lands between the event and the run is still the text checked.
 

@@ -1,0 +1,100 @@
+name: CodeQL
+
+# Reusable CodeQL analysis that can leave named paths out, which default setup cannot do. A repository
+# with vendored third-party code calls this from its own workflow, after turning default setup off in
+# its settings. The caller owns the triggers (pull requests, pushes to its default branch, a weekly
+# schedule); this workflow sets none of its own.
+#
+# A caller's job must grant `security-events: write` and `actions: read` beside `contents: read`,
+# because a reusable workflow cannot hold more permission than the job that calls it.
+#
+# `paths-ignore` reaches CodeQL as an inline configuration, so a caller needs no configuration file.
+# The analysis runs in `build-mode: none`, one job per language.
+
+on:
+  workflow_call:
+    inputs:
+      languages:
+        description: >-
+          Comma-separated CodeQL languages, one analysis job each. The default is the set that default
+          setup scans.
+        type: string
+        required: false
+        default: 'actions,javascript-typescript,python'
+      paths-ignore:
+        description: >-
+          Paths to leave out of the analysis, one per line, in the form CodeQL's `paths-ignore` takes
+          (for example `assets/lib/pdfjs/**`). Empty by default, which leaves nothing out.
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      languages: ${{ steps.plan.outputs.languages }}
+    steps:
+      - id: plan
+        shell: bash
+        env:
+          LANGUAGES: ${{ inputs.languages }}
+        run: |
+          languages=$(jq -cn --arg v "$LANGUAGES" '$v | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')
+          if [ "$languages" = '[]' ]; then
+            echo "::error::The languages input names no language."
+            exit 1
+          fi
+          echo "languages=$languages" >> "$GITHUB_OUTPUT"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.plan.outputs.languages) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Writes `paths-ignore` as the inline configuration `init` takes. Each line becomes one quoted
+      # YAML string, so a path holding a colon, a hash or a quote cannot change the structure.
+      - id: config
+        shell: bash
+        env:
+          PATHS_IGNORE: ${{ inputs.paths-ignore }}
+        run: |
+          {
+            echo 'config<<CODEQL_CONFIG_END'
+            config=''
+            while IFS= read -r line || [ -n "$line" ]; do
+              line=${line%$'\r'}
+              line=${line#"${line%%[![:space:]]*}"}
+              line=${line%"${line##*[![:space:]]}"}
+              [ -n "$line" ] || continue
+              if [ -z "$config" ]; then config='paths-ignore:'; fi
+              config+=$'\n'"  - '${line//\'/\'\'}'"
+            done <<< "$PATHS_IGNORE"
+            if [ -n "$config" ]; then printf '%s\n' "$config"; fi
+            echo 'CODEQL_CONFIG_END'
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config: ${{ steps.config.outputs.config }}
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
