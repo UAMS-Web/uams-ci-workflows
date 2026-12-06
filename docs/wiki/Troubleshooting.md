@@ -1,4 +1,4 @@
-Written against v0.23.3.
+Written against v0.24.0.
 
 One entry per error a run prints. Each heading names what the reader sees; the exact log line is under it.
 
