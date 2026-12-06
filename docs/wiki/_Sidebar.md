@@ -12,6 +12,7 @@
 - [Running the full mutation pass](Running-the-full-mutation-pass.md)
 - [Checking runner legs](Checking-runner-legs.md)
 - [Checking pull-request bodies](Checking-pull-request-bodies.md)
+- [Running CodeQL with excluded paths](Running-CodeQL-with-excluded-paths.md)
 
 **Troubleshooting**
 
