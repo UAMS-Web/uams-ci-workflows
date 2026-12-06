@@ -4,3 +4,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # The synced template owns the pr-body-checks.yml pin, and the Synced files check refuses a
+    # Dependabot bump to it. The pin moves through the sync. The ci.yml pin is not ignored.
+    ignore:
+      - dependency-name: "UAMS-Web/uams-ci-workflows/.github/workflows/pr-body-checks.yml"

@@ -1,4 +1,4 @@
-Written against v0.25.0.
+Written against v0.26.0.
 
 ## Where the workflow comes from
 
