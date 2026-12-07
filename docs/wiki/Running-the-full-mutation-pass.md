@@ -1,13 +1,13 @@
 Written against v0.26.0.
 
-The `mutate` job mutates only what a change touches on a pull request or a push, and everything on a scheduled or manually dispatched run. The full pass is the one that catches drift from a dependency or tooling change, so a caller gives its own workflow a schedule.
+The `mutate` job mutates only what a change touches on a pull request or a push, and every PHP file under `mutate-paths` on a scheduled or manually dispatched run. The full pass is the one that catches drift from a dependency or tooling change, so a caller gives its own workflow a schedule.
 
 ## What each event mutates
 
 | Caller's event | What is mutated | Timeout input (default) |
 | --- | --- | --- |
 | `pull_request`, `push` | the PHP files under `mutate-paths` that the change adds, changes or renames | `mutate-timeout-minutes` (`45`, clamped to `360`) |
-| `schedule`, `workflow_dispatch` | everything `composer mutate` covers | `mutate-full-timeout-minutes` (`180`) |
+| `schedule`, `workflow_dispatch` | every tracked PHP file under `mutate-paths`, whatever `mutate-shards` is | `mutate-full-timeout-minutes` (`180`) |
 | any other event, or a pushed commit with no parent | everything `composer mutate` covers | `mutate-timeout-minutes` |
 
 A pull request or push that changes no PHP file under `mutate-paths`, or whose changed files produce no mutants, passes with a line saying there was nothing to mutate.
@@ -38,7 +38,7 @@ A pull request or push that changes no PHP file under `mutate-paths`, or whose c
      mutate-full-timeout-minutes: 120
    ```
 
-   The count is clamped to the number of files and to 100. A count clamped to one, because `mutate-paths` selects a single PHP file, still mutates only that file, which is how to confirm one file without a full pass (fixed after v0.23.3). A pull request or a push still runs one job whatever this says. Each shard's check is named `... (ubuntu-latest, shard <n> of <count>)`.
+   The count is clamped to the number of files and to 100. A count of one, whether it is the default or the result of clamping because `mutate-paths` selects a single PHP file, still mutates only the PHP files under `mutate-paths`, which is how to confirm one file or one directory without a full pass (clamped plans fixed after v0.23.3, the default count after v0.26.0). A run whose `mutate-paths` hold no tracked PHP file fails in the planning step. A pull request or a push still runs one job whatever this says. Each shard's check is named `... (ubuntu-latest, shard <n> of <count>)`.
 
 4. **Run mutation without it gating merges.** Where the score is not yet expected to pass, `mutate-advisory: true` runs the job, every shard of it, and keeps its result out of `Chain result` and out of the caller's call job. Each shard's check still reports its own status, so a failing shard shows as failed with its annotation, while its result reads `success` to `Chain result` and to a caller's aggregate job. A required check on `checks / Chain result`, or on a caller job that needs the call, then stays green while mutation is red.
 
