@@ -59,10 +59,22 @@ test('the workflow carries the plan step once, in the mutate-plan job', () => {
     assert.equal(Object.keys(jobBlocks(ciText)).filter((id) => id === 'mutate-plan').length, 1)
 })
 
-test('the default of 1 emits one leg with an empty list and reads no file', () => {
-    const r = plan({ shards: '1', files: { 'src/A.php': 10 } })
-    assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(r.shards, SINGLE)
+// UAMS-Web/uams-ci-workflows#134: the default count plans like any other, so its one leg carries every PHP file under
+// mutate-paths and nothing outside them.
+test('the default of 1 emits one leg that carries every tracked PHP file under mutate-paths', () => {
+    const files = { 'src/A.php': 10, 'src/sub/B.php': 20, 'src/readme.md': 5, 'other/C.php': 30 }
+    for (const event of ['schedule', 'workflow_dispatch']) {
+        const r = plan({ event, shards: '1', files })
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(r.shards, [{ id: 0, n: 1, of: 1, paths: 'src/sub/B.php,src/A.php' }], event)
+    }
+})
+
+test('a dispatch with the default of 1 and no tracked PHP file under mutate-paths fails rather than mutating everything', () => {
+    const r = plan({ shards: '1', files: { 'other/C.php': 30 } })
+    assert.equal(r.status, 1)
+    assert.match(r.stdout, /::error::No tracked PHP file under src/)
+    assert.equal(r.shards, null)
 })
 
 test('a pull request and a push emit one empty leg whatever the count is', () => {
@@ -194,10 +206,6 @@ test('over generated trees every file lands in exactly one shard, none is empty,
         const r = plan({ shards: String(shards), files })
         const note = `seed ${seed}: ${count} files, ${shards} shards asked`
         assert.equal(r.status, 0, `${note}: ${r.stderr}`)
-        if (shards === 1) {
-            assert.deepEqual(r.shards, SINGLE, `${note}: one job, no list`)
-            continue
-        }
         const got = listed(r)
         assert.deepEqual([...got].sort(), Object.keys(files).sort(), `${note}: each file exactly once`)
         const want = Math.min(shards, count, 100)
@@ -314,6 +322,18 @@ test('a plan clamped to one file gives one leg that mutates only that file', () 
     assert.equal(r.status, 0, r.stdout)
     assert.equal(r.output, 'mode=shard\npaths=src/Only.php\n')
     assert.match(r.stdout, /Mutating shard 1 of 1:\nsrc\/Only\.php/)
+})
+
+// UAMS-Web/uams-ci-workflows#134: a dispatch with the default count, planned and then selected, mutates the files under
+// mutate-paths and none outside them.
+test('a dispatch with the default of 1 plans and selects only the files under mutate-paths', () => {
+    const planned = plan({ shards: '1', files: { 'src/A.php': 10, 'src/B.php': 20, 'other/C.php': 30 } })
+    assert.equal(planned.status, 0, planned.stderr)
+    const [leg] = planned.shards
+    const r = select({ id: String(leg.id), of: String(leg.of), paths: leg.paths })
+    assert.equal(r.status, 0, r.stdout)
+    assert.equal(r.output, 'mode=shard\npaths=src/B.php,src/A.php\n')
+    assert.doesNotMatch(r.output, /other\/C\.php/)
 })
 
 // UAMS-Web/uams-ci-workflows#87: a failed advisory `mutate` shard must leave the caller's call job `success`. A job's
