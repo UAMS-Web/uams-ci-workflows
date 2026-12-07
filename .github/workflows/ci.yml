@@ -138,6 +138,11 @@ name: CI chain
 # `changed-tests` and `mutate` jobs have no database, so a suite that needs one keeps those as jobs of its own and
 # passes `mutate: false`, since the chain's `mutate` job is on unless told otherwise.
 #
+# `pest-mysql-image` gives the `pest` job a MySQL service (UAMS-Web/uams-claude-skills#1074), shaped the same way: the
+# image named, on 127.0.0.1 port 3306, with the user `root`, no password, and the database `pest-mysql-database`. Empty,
+# the default, starts nothing. The service is Linux only, and the `changed-tests` and `mutate` jobs do not get it, for the
+# reason given above for PostgreSQL. The WordPress mutation job's own MySQL service (`mutate-wordpress-*`) is separate.
+#
 # Those two jobs stay with the caller by decision (UAMS-Web/uams-claude-skills#1042), not by oversight. One caller,
 # UAMS-Web/roll-call, needed a database for them when this was decided. Its `changed-tests` job also needs an
 # install step that writes an env file and a key for the base tree, its mutation run reports on demand where the
@@ -310,6 +315,14 @@ on:
         description: The database pest-postgres-image creates.
         type: string
         default: postgres
+      pest-mysql-image:
+        description: A mysql image, such as mysql:8.4, that the pest job starts as a database service on 127.0.0.1 port 3306 (UAMS-Web/uams-claude-skills#1074). The user is root with no password, and the database is pest-mysql-database. The default, empty, starts no service. The service is Linux only, so a pest job that also asks for a Windows or macOS leg fails there. Only the pest job gets it; the changed-tests and mutate jobs have no database, and a suite that needs one for them keeps those jobs in the caller (decided on UAMS-Web/uams-claude-skills#1042 for PostgreSQL, and the same here). The WordPress mutation job's MySQL service is its own (mutate-wordpress-image).
+        type: string
+        default: ''
+      pest-mysql-database:
+        description: The database pest-mysql-image creates, which the root user owns.
+        type: string
+        default: testing
       global-test-symbols:
         description: Run the Global test symbols step of the pest job (UAMS-Web/uams-claude-skills#612). It runs check-global-test-symbols.php from the pest-testing skill, which guards `pest --parallel`. Pass false in a repository that does not receive that skill.
         type: boolean
@@ -691,6 +704,21 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # Same shape as postgres above. The root account has no password (MYSQL_ALLOW_EMPTY_PASSWORD), the service lives
+      # only for the job, and the TCP ping waits for the server the suite connects to, not the entrypoint's first-start
+      # server, which listens on its socket only.
+      mysql:
+        image: ${{ matrix.os == 'ubuntu-latest' && inputs.pest-mysql-image || '' }}
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: ${{ inputs.pest-mysql-database }}
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -u root"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       # A leg with no service would otherwise fail on a connection error that names no cause.
       - name: PostgreSQL needs a Linux leg
@@ -698,6 +726,12 @@ jobs:
         shell: bash
         run: |
           echo "::error::pest-postgres-image starts a service on Linux only; keep the pest job off Windows and macOS (linux-only, all-platform-jobs, windows-jobs)"
+          exit 1
+      - name: MySQL needs a Linux leg
+        if: inputs.pest-mysql-image != '' && matrix.os != 'ubuntu-latest'
+        shell: bash
+        run: |
+          echo "::error::pest-mysql-image starts a service on Linux only; keep the pest job off Windows and macOS (linux-only, all-platform-jobs, windows-jobs)"
           exit 1
       - uses: actions/checkout@v7
       - name: Read the PHP pin
