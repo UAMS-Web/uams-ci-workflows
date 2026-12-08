@@ -1,6 +1,6 @@
 Written against v0.27.0.
 
-`runner-legs.yml` checks a caller's own run of `ci.yml`: every job must have run on exactly the runners its `# Legs:` line names, given the inputs the caller passed. It reads the run's check runs, where a leg's name carries its runner and a job that never started keeps the literal `${{ matrix.os }}`, and fails naming each job that ran on fewer or more runners than expected. It proves which runners each job reached, not that each leg passed; `Chain result` says that.
+`runner-legs.yml` checks a caller's own run of `ci.yml`: every job must have run on exactly the runners its `# Legs:` line names, given the inputs the caller passed. It reads the run's check runs, where a leg's name carries its runner and a job that never started keeps the literal `${{ matrix.os }}`, and fails naming each job that ran on fewer or more runners than expected. A check run concluded `skipped` counts as a job that never started whatever its name, which is how a skipped job with a fixed runner, and a skipped call to a nested workflow, are told from ones that ran. It proves which runners each job reached, not that each leg passed; `Chain result` says that.
 
 ## Steps
 
