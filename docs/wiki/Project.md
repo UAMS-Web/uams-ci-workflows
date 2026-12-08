@@ -1,5 +1,3 @@
-Written against v0.27.2.
-
 ## Where the workflow comes from
 
 `ci.yml` is published from the template `.claude/skills/code-quality/templates/ci-reusable.yml` in [`UAMS-Web/uams-claude-skills`](https://github.com/UAMS-Web/uams-claude-skills). A change to the chain is made in this repository and the template is brought to match, or the other way round; the [decision log](https://github.com/UAMS-Web/uams-ci-workflows/blob/main/docs/DECISIONS.md) records the cases where the two were reconciled. The caller template, `.claude/skills/code-quality/templates/ci.yml` there, is what a repository copies to call it.

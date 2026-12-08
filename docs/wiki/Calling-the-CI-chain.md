@@ -1,5 +1,3 @@
-Written against v0.27.2.
-
 At the end of this page a repository runs the shared CI chain on every pull request and push to `main`, and a ruleset can require one check from it, `CI`, whatever jobs the chain gains or loses later.
 
 The caller template is `.claude/skills/code-quality/templates/ci.yml` in [`UAMS-Web/uams-claude-skills`](https://github.com/UAMS-Web/uams-claude-skills/blob/main/shared/.claude/skills/code-quality/templates/ci.yml). The steps below are what it does; copy the template rather than retyping them.
