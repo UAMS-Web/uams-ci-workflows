@@ -4,7 +4,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, symlinkSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -218,6 +218,25 @@ test('the caller parser reads the `with:` of the named job only', () => {
 })
 
 const run = (args) => spawnSync(process.execPath, [join(here, 'check-runner-legs.mjs'), ...args], { encoding: 'utf8' })
+
+test('started through a symbolic link, the command still runs main() and refuses with 2 on missing arguments', (t) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'runner-legs-link-')))
+    const real = join(dir, 'real')
+    const link = join(dir, 'link')
+    mkdirSync(real)
+    copyFileSync(join(here, 'check-runner-legs.mjs'), join(real, 'check.mjs'))
+    try {
+        symlinkSync(real, link, 'junction')
+    } catch (e) {
+        t.skip(`cannot create a link here: ${e.code}`)
+        return
+    }
+    const viaReal = spawnSync(process.execPath, [join(real, 'check.mjs')], { encoding: 'utf8' })
+    const viaLink = spawnSync(process.execPath, [join(link, 'check.mjs')], { encoding: 'utf8' })
+    assert.equal(viaReal.status, 2, 'control: the resolved path reaches main() and refuses')
+    assert.equal(viaLink.status, viaReal.status)
+    assert.equal(viaLink.stderr, viaReal.stderr)
+})
 
 test('the command exits 0 on the real run, 1 on a planted mismatch, 2 on nothing to compare', () => {
     const dir = mkdtempSync(join(tmpdir(), 'runner-legs-'))

@@ -23,7 +23,7 @@
 // Exit status: 0 when every job ran on exactly its expected runners, 1 on a mismatch (each one named),
 // 2 when the inputs could not be read.
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -369,4 +369,6 @@ async function main() {
     console.log('Every job ran on exactly the runners its classification names for these inputs.')
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) await main()
+// Node resolves the entry module to its real path, so the typed path is resolved too. Through a symbolic link the
+// two differ, and comparing them raw would skip main() and exit 0 with nothing checked.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main()
