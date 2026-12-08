@@ -1,5 +1,3 @@
-Written against v0.27.2.
-
 One entry per error a run prints. Each heading names what the reader sees; the exact log line is under it.
 
 - [The PHP pin is not a version](#the-php-pin-is-not-a-version)
