@@ -88,7 +88,9 @@ export function parseWorkflow(text, readNested = null) {
     }
     // A job that calls a workflow of this repository (`uses: ./.github/workflows/x.yml`) is replaced by the called
     // workflow's jobs, whose check runs read `<caller job> / <call job name> / <job name>` (measured on a nested call,
-    // UAMS-Web/uams-ci-workflows#100). A called job's own gate wins; one with none takes the call job's.
+    // UAMS-Web/uams-ci-workflows#100). A called job's own gate is the one reported; one with none takes the call job's.
+    // A called job runs only when every call around it runs too, so the calls' gates are kept in `outerGates`, each
+    // one a group of inputs that switches the job off when every input in it is false.
     // A call job that is skipped never expands: its run has one check run, `<caller job> / <call job name>`, concluded
     // `skipped` (measured, UAMS-Web/uams-ci-workflows#141), so each called job keeps the names of the calls around it.
     for (const call of Object.values(jobs).filter((j) => j.uses)) {
@@ -102,6 +104,7 @@ export function parseWorkflow(text, readNested = null) {
                 ...j,
                 name: `${call.name} / ${j.name}`,
                 gates: j.gates.length ? j.gates : call.gates,
+                outerGates: [...(call.gates.length ? [call.gates] : []), ...(j.outerGates ?? [])],
                 calls: [call.name, ...(j.calls ?? []).map((c) => `${call.name} / ${c}`)],
             }
         }
@@ -172,7 +175,10 @@ function isTrue(value) {
  */
 export function expectedRunners(job, inputs) {
     // A gate of `inputs.a || inputs.b` switches the job off only when every named input is false.
-    if (job.gates.length && !job.gates.some((g) => isTrue(inputs[g]))) return 'off'
+    // A called job is off as well when any call around it is.
+    for (const group of [job.gates, ...(job.outerGates ?? [])]) {
+        if (group.length && !group.some((g) => isTrue(inputs[g]))) return 'off'
+    }
     const fixed = !/^\$\{\{\s*matrix\.os\s*\}\}$/.test(job.runsOn ?? '')
     if (job.classification === 'pinned') return ['ubuntu-latest']
     if (fixed) return job.classification === 'all' ? [...ALL_RUNNERS] : ['ubuntu-latest']
@@ -228,9 +234,10 @@ export function compareLegs(workflow, callerInputs, checkRuns, callerJob = 'chec
     const byName = new Map(checkRuns.map(asCheckRun).map((cr) => [cr.name, cr]))
     for (const { name, conclusion } of byName.values()) {
         if (!name.startsWith(prefix)) continue
-        // A skipped call job never expanded into the jobs it calls, so none of them started.
+        // A skipped call job never expanded into the jobs it calls, so none of them started. A check run with a call's
+        // name and another conclusion is not one this has measured, so it is left to match no job, and is reported.
         const call = name.slice(prefix.length)
-        const called = jobs.filter((j) => (j.calls ?? []).includes(call))
+        const called = conclusion === 'skipped' || conclusion === null ? jobs.filter((j) => (j.calls ?? []).includes(call)) : []
         if (called.length) {
             for (const j of called) seen.get(j.id).push(NOT_STARTED)
             continue

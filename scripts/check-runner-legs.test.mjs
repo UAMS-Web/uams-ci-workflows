@@ -309,9 +309,45 @@ test('a skipped nested call counts each job it calls as never started', () => {
     const names = namesFor(on).filter((n) => !n.startsWith('checks / Mutation / '))
     const findings = liveFindings([...names, skippedCall], on)
     assert.ok(findings.length > 0)
+    assert.ok(!findings.some((f) => /matches no job/.test(f)), findings.join('\n'))
     for (const id of calledIds.filter((id) => expectedRunners(live.jobs[id], { ...live.defaults, ...on }) !== 'off')) {
-        assert.ok(findings.some((f) => f.startsWith(`job \`${id}\` ran on no runner`)), `${id}: ${findings.join('\n')}`)
+        assert.ok(findings.some((f) => f.startsWith(`job \`${id}\` ran on no runner`) && /skipped/.test(f)), `${id}: ${findings.join('\n')}`)
     }
+})
+
+test('a check run with a call name and a conclusion other than skipped is reported, not read as a skipped call', () => {
+    const on = { mutate: 'true' }
+    const findings = liveFindings([...namesFor(on), { name: 'checks / Mutation', conclusion: 'failure' }], on)
+    assert.deepEqual(findings, ['check run `checks / Mutation` matches no job in the workflow'])
+})
+
+// Two levels of calls, read through an in-memory reader: `Outer` (gate `b`) calls b.yml, whose `Inner` (gate `c`) calls
+// c.yml, whose job has no gate of its own.
+const twoLevels = parseWorkflow([
+    'on:', '  workflow_call:', '    inputs:', '      b:', '        default: true', '      c:', '        default: true',
+    'jobs:', '  outer:', '    name: Outer', '    if: inputs.b', '    uses: ./b.yml',
+].join('\n'), (ref) => ({
+    './b.yml': ['jobs:', '  b-own:', '    name: B own', '    # Legs: Linux only. Fixture.', '    runs-on: ubuntu-latest',
+        '  inner:', '    name: Inner', '    if: inputs.c', '    uses: ./c.yml'].join('\n'),
+    './c.yml': ['jobs:', '  c-own:', '    name: C own (${{ matrix.os }})', '    # Legs: Linux only. Fixture.', '    runs-on: ${{ matrix.os }}'].join('\n'),
+})[ref] ?? null)
+
+test('calls nested two levels deep keep every enclosing call name and gate', () => {
+    const c = twoLevels.jobs['c-own']
+    assert.equal(c.name, 'Outer / Inner / C own (${{ matrix.os }})')
+    assert.deepEqual(c.calls, ['Outer', 'Outer / Inner'])
+    assert.equal(expectedRunners(c, { b: 'false', c: 'true' }), 'off', 'off through the outer call')
+    assert.equal(expectedRunners(c, { b: 'true', c: 'false' }), 'off', 'off through the inner call')
+    assert.deepEqual(expectedRunners(c, { b: 'true', c: 'true' }), ['ubuntu-latest'])
+    const both = { b: 'true', c: 'true' }
+    const ran = ['checks / Outer / B own', 'checks / Outer / Inner / C own (ubuntu-latest)']
+    assert.deepEqual(compareLegs(twoLevels, both, ran).findings, [])
+    const innerSkipped = ['checks / Outer / B own', { name: 'checks / Outer / Inner', conclusion: 'skipped' }]
+    assert.deepEqual(compareLegs(twoLevels, { b: 'true', c: 'false' }, innerSkipped).findings, [])
+    const unexpected = compareLegs(twoLevels, both, innerSkipped).findings
+    assert.equal(unexpected.length, 1)
+    assert.match(unexpected[0], /job `c-own` ran on no runner, expected ubuntu-latest \(missing ubuntu-latest; skipped before its matrix expanded\)/)
+    assert.deepEqual(compareLegs(twoLevels, { b: 'false', c: 'true' }, [{ name: 'checks / Outer', conclusion: 'skipped' }]).findings, [])
 })
 
 test('a check run file line reads its conclusion after a tab, and a bare line reads none', () => {
