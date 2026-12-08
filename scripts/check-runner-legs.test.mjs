@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { parseWorkflow, parseCallerInputs, compareLegs, expectedRunners, nestedReader } from './check-runner-legs.mjs'
+import { parseWorkflow, parseCallerInputs, parseNamesFile, compareLegs, expectedRunners, nestedReader } from './check-runner-legs.mjs'
 
 const isTrue = (value) => String(value).toLowerCase() === 'true'
 
@@ -234,4 +234,137 @@ test('the command exits 0 on the real run, 1 on a planted mismatch, 2 on nothing
     const none = run([...base, empty])
     assert.equal(none.status, 2)
     assert.match(none.stderr, /nothing was compared/)
+})
+
+// UAMS-Web/uams-ci-workflows#141. A real run with `mutate: false`: UAMS-Web/uamswp-admin-columns's `CI` run 47938749262 on
+// 85d6b3f3826131d90c2977d77e077244da180dce, its caller workflow at that commit, `ci.yml` at v0.20.0 (the tag it pins), and
+// the run's check runs with their conclusions. Its `Runner legs` job failed on `mutate-plan`, `mutate-coverage` and `mutate`,
+// all three skipped: two have a fixed name, and `mutate`'s unexpanded name carries the shard expression after the runner.
+const acWorkflow = parseWorkflow(readFileSync(join(fixtures, 'ci-v0.20.0.yml'), 'utf8'))
+const acCallerPath = join(fixtures, 'admin-columns-85d6b3f-ci.yml')
+const acCaller = parseCallerInputs(readFileSync(acCallerPath, 'utf8'))
+const acNamesPath = join(fixtures, 'admin-columns-85d6b3f-check-runs.txt')
+const acRuns = parseNamesFile(readFileSync(acNamesPath, 'utf8'))
+const acFindings = (runs, inputs = acCaller) => compareLegs(acWorkflow, inputs, runs).findings
+
+test('the mutate: false fixture is the run it claims to be', () => {
+    assert.equal(acCaller.mutate, 'false')
+    assert.equal(acRuns.length, 30)
+    const skipped = acRuns.filter((cr) => cr.conclusion === 'skipped').map((cr) => cr.name)
+    assert.ok(skipped.includes('checks / Plan the mutation shards'))
+    assert.ok(skipped.includes('checks / Coverage report for the mutation shards'))
+    assert.ok(skipped.some((n) => n.startsWith('checks / Mutation score (') && n.includes('${{ matrix.os }}${{')))
+})
+
+test('a skipped fixed-name job switched off by its input is not counted as run', () => {
+    assert.deepEqual(acFindings(acRuns), [])
+})
+
+test('without its conclusion, a fixed-name check run reads as a job that ran', () => {
+    const findings = acFindings(acRuns.map((cr) => cr.name))
+    assert.deepEqual(findings, [
+        'job `mutate-plan` is switched off by `mutate` but ran on ubuntu-latest',
+        'job `mutate-coverage` is switched off by `mutate` but ran on ubuntu-latest',
+    ])
+})
+
+test('a fixed-name job switched off whose check run did not conclude skipped still fails', () => {
+    const runs = acRuns.map((cr) => (cr.name === 'checks / Plan the mutation shards' ? { ...cr, conclusion: 'success' } : cr))
+    const findings = acFindings(runs)
+    assert.equal(findings.length, 1)
+    assert.match(findings[0], /job `mutate-plan` is switched off by `mutate` but ran on ubuntu-latest/)
+})
+
+test('a fixed-name job expected to run that was skipped fails as never started', () => {
+    const findings = acFindings(acRuns, { ...acCaller, mutate: 'true' })
+    const plan = findings.find((f) => f.includes('`mutate-plan`'))
+    assert.match(plan, /job `mutate-plan` ran on no runner, expected ubuntu-latest \(missing ubuntu-latest; skipped\)/)
+})
+
+test('an unexpanded name with an expression after the runner reads as never started, with or without its conclusion', () => {
+    const names = acRuns.map((cr) => cr.name)
+    assert.ok(!acFindings(names).some((f) => f.startsWith('job `mutate` ')))
+    const report = compareLegs(acWorkflow, acCaller, names).report
+    assert.ok(report.includes('mutate: off by its input; ran on none'), report.join('\n'))
+})
+
+test('a shard suffix after the runner is not part of the runner', () => {
+    const inputs = { mutate: 'true' }
+    const mutate = (suffix) => compareLegs(live, inputs, [`checks / Mutation / Mutation score (full pass, with PCOV) (ubuntu-latest${suffix})`]).report.find((l) => l.startsWith('mutate:'))
+    assert.equal(mutate(''), 'mutate: expected ubuntu-latest; ran on ubuntu-latest')
+    assert.equal(mutate(', shard 2 of 3'), 'mutate: expected ubuntu-latest; ran on ubuntu-latest')
+})
+
+// A call job that is skipped does not expand into the jobs it calls: its run has one check run named after the call job,
+// concluded `skipped`. Measured on this repository's run 47958181862 (a temporary probe, #141): a call switched off by its
+// input reported `off / Mutation` skipped, and the same call switched on reported `on / Mutation / Plan` and
+// `on / Mutation / Leg (ubuntu-latest)`.
+test('a skipped nested call counts each job it calls as never started', () => {
+    const calledIds = Object.values(live.jobs).filter((j) => (j.calls ?? []).includes('Mutation')).map((j) => j.id)
+    assert.ok(calledIds.includes('mutate') && calledIds.includes('mutate-plan'), calledIds.join(', '))
+    const skippedCall = { name: 'checks / Mutation', conclusion: 'skipped' }
+    const off = { mutate: 'false', 'mutate-ignore': 'false' }
+    assert.deepEqual(liveFindings([...namesFor(off), skippedCall], off), [])
+    const on = { mutate: 'true' }
+    const names = namesFor(on).filter((n) => !n.startsWith('checks / Mutation / '))
+    const findings = liveFindings([...names, skippedCall], on)
+    assert.ok(findings.length > 0)
+    assert.ok(!findings.some((f) => /matches no job/.test(f)), findings.join('\n'))
+    for (const id of calledIds.filter((id) => expectedRunners(live.jobs[id], { ...live.defaults, ...on }) !== 'off')) {
+        assert.ok(findings.some((f) => f.startsWith(`job \`${id}\` ran on no runner`) && /skipped/.test(f)), `${id}: ${findings.join('\n')}`)
+    }
+})
+
+test('a check run with a call name and a conclusion other than skipped is reported, not read as a skipped call', () => {
+    const on = { mutate: 'true' }
+    const findings = liveFindings([...namesFor(on), { name: 'checks / Mutation', conclusion: 'failure' }], on)
+    assert.deepEqual(findings, ['check run `checks / Mutation` matches no job in the workflow'])
+})
+
+// Two levels of calls, read through an in-memory reader: `Outer` (gate `b`) calls b.yml, whose `Inner` (gate `c`) calls
+// c.yml, whose job has no gate of its own.
+const twoLevels = parseWorkflow([
+    'on:', '  workflow_call:', '    inputs:', '      b:', '        default: true', '      c:', '        default: true',
+    'jobs:', '  outer:', '    name: Outer', '    if: inputs.b', '    uses: ./b.yml',
+].join('\n'), (ref) => ({
+    './b.yml': ['jobs:', '  b-own:', '    name: B own', '    # Legs: Linux only. Fixture.', '    runs-on: ubuntu-latest',
+        '  inner:', '    name: Inner', '    if: inputs.c', '    uses: ./c.yml'].join('\n'),
+    './c.yml': ['jobs:', '  c-own:', '    name: C own (${{ matrix.os }})', '    # Legs: Linux only. Fixture.', '    runs-on: ${{ matrix.os }}'].join('\n'),
+})[ref] ?? null)
+
+test('calls nested two levels deep keep every enclosing call name and gate', () => {
+    const c = twoLevels.jobs['c-own']
+    assert.equal(c.name, 'Outer / Inner / C own (${{ matrix.os }})')
+    assert.deepEqual(c.calls, ['Outer', 'Outer / Inner'])
+    assert.equal(expectedRunners(c, { b: 'false', c: 'true' }), 'off', 'off through the outer call')
+    assert.equal(expectedRunners(c, { b: 'true', c: 'false' }), 'off', 'off through the inner call')
+    assert.deepEqual(expectedRunners(c, { b: 'true', c: 'true' }), ['ubuntu-latest'])
+    const both = { b: 'true', c: 'true' }
+    const ran = ['checks / Outer / B own', 'checks / Outer / Inner / C own (ubuntu-latest)']
+    assert.deepEqual(compareLegs(twoLevels, both, ran).findings, [])
+    const innerSkipped = ['checks / Outer / B own', { name: 'checks / Outer / Inner', conclusion: 'skipped' }]
+    assert.deepEqual(compareLegs(twoLevels, { b: 'true', c: 'false' }, innerSkipped).findings, [])
+    const unexpected = compareLegs(twoLevels, both, innerSkipped).findings
+    assert.equal(unexpected.length, 1)
+    assert.match(unexpected[0], /job `c-own` ran on no runner, expected ubuntu-latest \(missing ubuntu-latest; skipped before its matrix expanded\)/)
+    assert.deepEqual(compareLegs(twoLevels, { b: 'false', c: 'true' }, [{ name: 'checks / Outer', conclusion: 'skipped' }]).findings, [])
+})
+
+test('a check run file line reads its conclusion after a tab, and a bare line reads none', () => {
+    assert.deepEqual(parseNamesFile('checks / Pint (ubuntu-latest)\nchecks / Plan the mutation shards\tskipped\r\n\n'), [
+        { name: 'checks / Pint (ubuntu-latest)', conclusion: null },
+        { name: 'checks / Plan the mutation shards', conclusion: 'skipped' },
+    ])
+})
+
+test('the command reads conclusions from a names file: 0 with them, 1 with them dropped', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'runner-legs-'))
+    const bare = join(dir, 'bare.txt')
+    writeFileSync(bare, acRuns.map((cr) => cr.name).join('\n'))
+    const base = ['--workflow', join(fixtures, 'ci-v0.20.0.yml'), '--caller', acCallerPath, '--names']
+    const ok = run([...base, acNamesPath])
+    assert.equal(ok.status, 0, ok.stderr)
+    const bad = run([...base, bare])
+    assert.equal(bad.status, 1)
+    assert.match(bad.stderr, /job `mutate-plan` is switched off by `mutate` but ran on ubuntu-latest/)
 })

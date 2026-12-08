@@ -4,8 +4,11 @@
 //
 // A job's check run is named `<caller job> / <job name>`, with `${{ matrix.os }}` replaced by the runner
 // the leg ran on. A job that never started (switched off by its input, or skipped because a job it needs
-// failed) is skipped before its matrix expands, and its check run keeps the literal `${{ matrix.os }}`.
-// So the check run names alone say which runners each job reached, whatever each leg concluded.
+// failed) is skipped before its matrix expands, and its check run keeps the literal `${{ matrix.os }}`,
+// followed by any other expression the name carries there. A job with a fixed `runs-on` and no
+// `${{ matrix.os }}` in its name gets the same name whether it ran or was skipped, so only its conclusion
+// tells the two apart (UAMS-Web/uams-ci-workflows#141): a check run concluded `skipped` never started,
+// whatever its name. Any other conclusion counts as a leg that ran.
 //
 // Usage:
 //   node scripts/check-runner-legs.mjs --workflow <ci.yml> --caller <caller workflow> --run <owner/repo> <run id>
@@ -13,7 +16,8 @@
 //
 // `--run` reads the run's check suite through the REST API (with `GITHUB_TOKEN` when it is set; a public
 // repository needs none) and compares the number of check runs read with the `total_count` the API states.
-// `--names` reads check run names from a file, one per line, for the planted-mismatch fixtures.
+// `--names` reads check run names from a file, one per line, for the planted-mismatch fixtures. A line may end in
+// a tab and the check run's conclusion (`<name>\tskipped`); a line without one is read as a leg that started.
 // `--caller-job` (default `checks`) is the caller's job id that calls ci.yml.
 //
 // Exit status: 0 when every job ran on exactly its expected runners, 1 on a mismatch (each one named),
@@ -84,7 +88,11 @@ export function parseWorkflow(text, readNested = null) {
     }
     // A job that calls a workflow of this repository (`uses: ./.github/workflows/x.yml`) is replaced by the called
     // workflow's jobs, whose check runs read `<caller job> / <call job name> / <job name>` (measured on a nested call,
-    // UAMS-Web/uams-ci-workflows#100). A called job's own gate wins; one with none takes the call job's.
+    // UAMS-Web/uams-ci-workflows#100). A called job's own gate is the one reported; one with none takes the call job's.
+    // A called job runs only when every call around it runs too, so the calls' gates are kept in `outerGates`, each
+    // one a group of inputs that switches the job off when every input in it is false.
+    // A call job that is skipped never expands: its run has one check run, `<caller job> / <call job name>`, concluded
+    // `skipped` (measured, UAMS-Web/uams-ci-workflows#141), so each called job keeps the names of the calls around it.
     for (const call of Object.values(jobs).filter((j) => j.uses)) {
         const nestedText = readNested ? readNested(call.uses) : null
         if (nestedText === null) throw new Error(`job \`${call.id}\` calls ${call.uses}, which could not be read`)
@@ -92,7 +100,13 @@ export function parseWorkflow(text, readNested = null) {
         delete jobs[call.id]
         for (const j of Object.values(inner.jobs)) {
             if (jobs[j.id]) throw new Error(`job id \`${j.id}\` in ${call.uses} repeats one in the calling workflow`)
-            jobs[j.id] = { ...j, name: `${call.name} / ${j.name}`, gates: j.gates.length ? j.gates : call.gates }
+            jobs[j.id] = {
+                ...j,
+                name: `${call.name} / ${j.name}`,
+                gates: j.gates.length ? j.gates : call.gates,
+                outerGates: [...(call.gates.length ? [call.gates] : []), ...(j.outerGates ?? [])],
+                calls: [call.name, ...(j.calls ?? []).map((c) => `${call.name} / ${c}`)],
+            }
         }
     }
     for (const j of Object.values(jobs)) {
@@ -161,7 +175,10 @@ function isTrue(value) {
  */
 export function expectedRunners(job, inputs) {
     // A gate of `inputs.a || inputs.b` switches the job off only when every named input is false.
-    if (job.gates.length && !job.gates.some((g) => isTrue(inputs[g]))) return 'off'
+    // A called job is off as well when any call around it is.
+    for (const group of [job.gates, ...(job.outerGates ?? [])]) {
+        if (group.length && !group.some((g) => isTrue(inputs[g]))) return 'off'
+    }
     const fixed = !/^\$\{\{\s*matrix\.os\s*\}\}$/.test(job.runsOn ?? '')
     if (job.classification === 'pinned') return ['ubuntu-latest']
     if (fixed) return job.classification === 'all' ? [...ALL_RUNNERS] : ['ubuntu-latest']
@@ -171,25 +188,40 @@ export function expectedRunners(job, inputs) {
     return ['ubuntu-latest']
 }
 
-/** A pattern for a job's check run name, capturing the runner where the name carries `${{ matrix.os }}`. */
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * A pattern for a job's check run name, capturing the runner where the name carries `${{ matrix.os }}`.
+ * An expression ends at the first `}}` after its `${{`, so one holding a single brace (`format('{0}', ...)`)
+ * is still one expression. Any other expression can evaluate to an empty string, so it matches any text, none
+ * included. The runner is a runner label, or the literal `${{ matrix.os }}` a leg that never started keeps; the
+ * text after it (a shard suffix, or the unexpanded expression that would have made one) is not part of it.
+ */
 function namePattern(callerJob, job) {
-    const parts = job.name.split(/(\$\{\{\s*[^}]*?\s*\}\})/)
+    const parts = job.name.split(/(\$\{\{[\s\S]*?\}\})/)
     let source = ''
     let osGroup = false
-    for (const part of parts) {
-        if (/^\$\{\{\s*matrix\.os\s*\}\}$/.test(part)) { source += '(.+)'; osGroup = true }
-        else if (/^\$\{\{/.test(part)) source += '.+'
-        else source += part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    for (const [i, part] of parts.entries()) {
+        const expression = i % 2 === 1
+        if (expression && /^\$\{\{\s*matrix\.os\s*\}\}$/.test(part)) { source += `([A-Za-z0-9._-]+|${escape(NOT_STARTED)})`; osGroup = true }
+        else if (expression) source += '.*'
+        else source += escape(part)
     }
-    return { re: new RegExp(`^${callerJob.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} / ${source}$`), osGroup }
+    return { re: new RegExp(`^${escape(callerJob)} / ${source}$`), osGroup }
+}
+
+/** A check run as `{ name, conclusion }`; a bare name is a check run whose conclusion was not read. */
+function asCheckRun(run) {
+    return typeof run === 'string' ? { name: run, conclusion: null } : run
 }
 
 /**
- * Compares check run names with what the workflow and the caller's inputs expect.
+ * Compares check runs with what the workflow and the caller's inputs expect. Each check run is a name, or
+ * `{ name, conclusion }`; one concluded `skipped` never started, whatever its name.
  * Returns { findings, report }: a finding per job that ran on fewer or more runners than expected,
  * and per check run under the caller job that no job in the workflow names.
  */
-export function compareLegs(workflow, callerInputs, checkRunNames, callerJob = 'checks') {
+export function compareLegs(workflow, callerInputs, checkRuns, callerJob = 'checks') {
     const inputs = { ...workflow.defaults, ...callerInputs }
     const findings = []
     const report = []
@@ -198,8 +230,18 @@ export function compareLegs(workflow, callerInputs, checkRunNames, callerJob = '
     const patterns = jobs.map((j) => ({ job: j, ...namePattern(callerJob, j) }))
     const seen = new Map(jobs.map((j) => [j.id, []]))
     const prefix = `${callerJob} / `
-    for (const name of new Set(checkRunNames)) {
+    // The last check run read for a name wins, as `fetchCheckRunNames` keeps the newest of each name.
+    const byName = new Map(checkRuns.map(asCheckRun).map((cr) => [cr.name, cr]))
+    for (const { name, conclusion } of byName.values()) {
         if (!name.startsWith(prefix)) continue
+        // A skipped call job never expanded into the jobs it calls, so none of them started. A check run with a call's
+        // name and another conclusion is not one this has measured, so it is left to match no job, and is reported.
+        const call = name.slice(prefix.length)
+        const called = conclusion === 'skipped' || conclusion === null ? jobs.filter((j) => (j.calls ?? []).includes(call)) : []
+        if (called.length) {
+            for (const j of called) seen.get(j.id).push(NOT_STARTED)
+            continue
+        }
         const hits = patterns.filter((p) => p.re.test(name))
         if (hits.length !== 1) {
             findings.push(hits.length === 0
@@ -208,7 +250,7 @@ export function compareLegs(workflow, callerInputs, checkRunNames, callerJob = '
             continue
         }
         const { job, re, osGroup } = hits[0]
-        const runner = osGroup ? name.match(re)[1] : job.runsOn
+        const runner = conclusion === 'skipped' ? NOT_STARTED : osGroup ? name.match(re)[1] : job.runsOn
         seen.get(job.id).push(runner)
     }
     for (const j of jobs) {
@@ -229,7 +271,7 @@ export function compareLegs(workflow, callerInputs, checkRunNames, callerJob = '
             const detail = [
                 missing.length ? `missing ${missing.join(', ')}` : '',
                 extra.length ? `unexpected ${extra.join(', ')}` : '',
-                notStarted ? 'skipped before its matrix expanded' : '',
+                notStarted ? (/matrix\.os/.test(j.name) ? 'skipped before its matrix expanded' : 'skipped') : '',
             ].filter(Boolean).join('; ')
             findings.push(`job \`${j.id}\` ran on ${ran.length ? ran.join(', ') : 'no runner'}, expected ${expected.join(', ')} (${detail})`)
         }
@@ -237,7 +279,10 @@ export function compareLegs(workflow, callerInputs, checkRunNames, callerJob = '
     return { findings, report }
 }
 
-/** Reads every check run name in a workflow run's check suite, and fails when fewer were read than the API states. */
+/**
+ * Reads every check run in a workflow run's check suite, as `{ name, conclusion }` in `runs` and its names in `names`,
+ * and fails when fewer were read than the API states.
+ */
 export async function fetchCheckRunNames(repo, runId, token = process.env.GITHUB_TOKEN) {
     const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
     if (token) headers.Authorization = `Bearer ${token}`
@@ -261,7 +306,16 @@ export async function fetchCheckRunNames(repo, runId, token = process.env.GITHUB
         if (body.check_runs.length < 100) break
     }
     if (read !== total) throw new Error(`read ${read} check runs of the ${total} the API states for run ${runId}`)
-    return { names: [...byName.keys()], read, total, headSha: run.head_sha }
+    const runs = [...byName.values()].map((cr) => ({ name: cr.name, conclusion: cr.conclusion }))
+    return { names: runs.map((cr) => cr.name), runs, read, total, headSha: run.head_sha }
+}
+
+/** Reads a `--names` file: one check run per line, as `<name>` or `<name>\t<conclusion>`. */
+export function parseNamesFile(text) {
+    return text.split(/\r?\n/).filter((l) => l.trim() !== '').map((line) => {
+        const tab = line.lastIndexOf('\t')
+        return tab === -1 ? { name: line, conclusion: null } : { name: line.slice(0, tab), conclusion: line.slice(tab + 1).trim() }
+    })
 }
 
 function parseArgs(argv) {
@@ -280,7 +334,7 @@ function parseArgs(argv) {
 }
 
 async function main() {
-    let args, workflow, callerInputs, names
+    let args, workflow, callerInputs, runs
     try {
         args = parseArgs(process.argv.slice(2))
         workflow = parseWorkflow(readFileSync(args.workflow, 'utf8'), nestedReader(join(dirname(args.workflow), '..', '..')))
@@ -288,25 +342,25 @@ async function main() {
         callerInputs = parseCallerInputs(readFileSync(args.caller, 'utf8'), args.callerJob)
         if (callerInputs === null) throw new Error(`no job \`${args.callerJob}\` in ${args.caller}`)
         if (args.names) {
-            names = readFileSync(args.names, 'utf8').split(/\r?\n/).filter((l) => l.trim() !== '')
-            console.log(`Read ${names.length} check run names from ${args.names}.`)
+            runs = parseNamesFile(readFileSync(args.names, 'utf8'))
+            console.log(`Read ${runs.length} check run names from ${args.names}.`)
         } else {
             const got = await fetchCheckRunNames(args.repo, args.runId)
-            names = got.names
+            runs = got.runs
             console.log(`Read ${got.read} of ${got.total} check runs from ${args.repo} run ${args.runId} (head ${got.headSha}).`)
         }
     } catch (e) {
         console.error(`::error::${e.message}`)
         process.exit(2)
     }
-    const under = names.filter((n) => n.startsWith(`${args.callerJob} / `)).length
+    const under = runs.filter((cr) => cr.name.startsWith(`${args.callerJob} / `)).length
     console.log(`${Object.keys(workflow.jobs).length} jobs in ${args.workflow}; ${under} check runs under \`${args.callerJob} / \`.`)
     console.log(`Caller inputs: ${JSON.stringify(callerInputs)}`)
     if (under === 0) {
         console.error(`::error::No check run is named \`${args.callerJob} / ...\`, so nothing was compared`)
         process.exit(2)
     }
-    const { findings, report } = compareLegs(workflow, callerInputs, names, args.callerJob)
+    const { findings, report } = compareLegs(workflow, callerInputs, runs, args.callerJob)
     for (const line of report) console.log(`  ${line}`)
     if (findings.length) {
         for (const f of findings) console.error(`::error::${f}`)

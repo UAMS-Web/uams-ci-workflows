@@ -1,0 +1,30 @@
+checks / Aggregate needs (ubuntu-latest)	success
+checks / Chain result	success
+checks / Changed tests against base (${{ matrix.os }})	skipped
+checks / Composer validate (composer.lock freshness) (ubuntu-latest)	success
+checks / Coverage report for the mutation shards	skipped
+checks / Download archive (ubuntu-latest)	success
+checks / Encoding guard (${{ matrix.os }})	skipped
+checks / Floor lint (PHP 8.2) (ubuntu-latest)	success
+checks / Guard against tracked secrets or personal data (${{ matrix.os }})	skipped
+checks / JS unit tests (${{ matrix.os }})	skipped
+checks / Mutation annotations (none inert) (${{ matrix.os }})	skipped
+checks / Mutation score (${{ (((((github.event_name == 'pull_request') || (github.event_name == 'push'))) && 'changed files') || 'full pass') }}, with PCOV) (${{ matrix.os }}${{ (((matrix.shard.of > 1) && format(', shard {0} of {1}', matrix.shard.n, matrix.shard.of)) || '') }})	skipped
+checks / Mutation tooling smoke (${{ matrix.os }})	skipped
+checks / No emoji in durable records (ubuntu-latest)	success
+checks / Pest (macos-latest)	success
+checks / Pest (ubuntu-latest)	success
+checks / Pest (windows-latest)	success
+checks / PHP lint (development PHP) (${{ matrix.os }})	skipped
+checks / phpcs (WordPress security sniffs) (ubuntu-latest)	success
+checks / PHPStan (ubuntu-latest)	success
+checks / Pint (ubuntu-latest)	success
+checks / Plan the mutation shards	skipped
+checks / Rector (ubuntu-latest)	success
+checks / Synced files (no hand-edited rules or skills) (ubuntu-latest)	success
+checks / Vite build (${{ matrix.os }})	skipped
+CI	failure
+Integration (multisite)	success
+Integration (single)	success
+legs / Runner legs	failure
+Spell check	success

@@ -1,0 +1,180 @@
+name: CI
+
+# The checks every plugin made from this template starts with. Public plugins run them
+# in Actions; a private plugin runs them there only while the switch below is on, and runs
+# the shared local CI runner otherwise (see the README).
+#
+# The organization variable `RUN_REMOTE_CI` is the switch (UAMS-Web/uams-claude-skills#1016).
+# A public repository does not receive it, so every job runs on every pull request. A private
+# repository does: unless the value is `true`, `checks`, `legs`, `integration` and `spell` are
+# skipped before a runner is dispatched, and `CI` reports success after printing that no chain
+# ran. That success is not a gate, so a private repository must not require `CI` in a ruleset
+# while the variable is off. The test is `repository.private` or the value `true`, because an
+# absent variable reads as empty both in a public repository, which must run the chain, and
+# in a private one it was never shared with, which must not.
+#
+# The lint and unit chain is the shared one, `UAMS-Web/uams-ci-workflows`, called by the
+# `checks` job. One definition serves every UAMS-Web repository, so a plugin made from this
+# template does not carry a copy that drifts. The call switches on the three jobs only a
+# plugin runs (`floor-lint`, `download-archive`, `phpcs`), asks for the Windows and macOS legs
+# with `linux-only: false`, turns the mutation job off with `mutate: false` until the repository's
+# coverage is full, and runs the plugin's unit suite as `composer test:unit`. The chain's own header
+# lists every input and its default.
+#
+# `spell` runs cspell with the repository's `cspell.json` and `project-words.txt` (`npm run spell`).
+#
+# `legs` calls the shared `runner-legs.yml`, which checks that the call's run put every job on the
+# runners its classification names. `integration` stays here as a plain job beside the call, because its MySQL service and
+# WordPress download are not in the chain (UAMS-Web/uams-claude-skills#607).
+#
+# The last job, `CI`, is the one check a ruleset requires from this workflow (with the two
+# pull-request-body checks, `Attribution footer` and `Closing keywords`; not in a private
+# repository while the switch is off). It `needs:` the
+# call, `legs`, `integration` and `spell`, runs `if: always()`, and fails unless every needed job reports
+# `success`: a `skipped` or `cancelled` job fails it (the switch above is the one exception). The call ends in a `Chain result` job
+# that needs every job in the chain, so `checks` is `success` only when each of them
+# succeeded. Adding a plain job here means adding it to the `needs:` list of `CI`; the
+# `aggregate-needs` job in the chain fails the pull request when one is missing.
+# Do not rename `CI`, and do not rename `checks` without changing `needs:` below.
+#
+# What the plugin carries for the call, because the called jobs check out this repository:
+# `.github/actions/setup/action.yml`, the synced `.claude/skills` scripts, and the Composer
+# scripts `test:pint`, `test:refactor`, `stan`, `test:unit` and `test:phpcs`.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to a pull request cancels that pull request's stale run. Every other run gets a
+# group of its own, keyed on the commit, so a later push never cancels it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # The shared chain. Its checks report as `checks / <job name> (<operating system>)`.
+  checks:
+    if: ${{ !github.event.repository.private || vars.RUN_REMOTE_CI == 'true' }}
+    # Pinned to a tag that carries the plugin inputs (UAMS-Web/uams-ci-workflows#21). To take a
+    # newer chain, move the pin to the next tag.
+    uses: UAMS-Web/uams-ci-workflows/.github/workflows/ci.yml@v0.20.0
+    with:
+      # The chain runs every job on `ubuntu-latest` only unless a caller names more runners.
+      # This repository proves each chain release on three runners, so it asks for each job's
+      # own classification (UAMS-Web/uams-ci-workflows#70).
+      linux-only: false
+      # The mutation job is off while coverage is not full: its full pass scored 32.74% on the audit
+      # branch and failed `Chain result` and `CI` for every pull request. Set this back to true (or
+      # delete the line) when the repository's coverage ticket closes. The two path inputs below stay
+      # so turning it on is one line.
+      mutate: false
+      mutate-ignore-paths: includes
+      # The chain selects changed files from `src` unless told otherwise; the plugin's code is in `includes`.
+      mutate-paths: includes
+      floor-lint: true
+      floor-lint-php: '8.2'
+      download-archive: true
+      phpcs: true
+      pest-command: composer test:unit
+
+  # Checks that the run of `checks` above ran every job on the runners its classification names
+  # (UAMS-Web/uams-ci-workflows#39). Its pin must name the same commit as the `checks` pin, so
+  # the two move together.
+  legs:
+    needs: [checks]
+    if: ${{ always() && (!github.event.repository.private || vars.RUN_REMOTE_CI == 'true') }}
+    uses: UAMS-Web/uams-ci-workflows/.github/workflows/runner-legs.yml@v0.20.0
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+
+  integration:
+    name: Integration (${{ matrix.mode }})
+    if: ${{ !github.event.repository.private || vars.RUN_REMOTE_CI == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [single, multisite]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: uamswp_admin_columns_tests
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      WP_TESTS_ABSPATH: /tmp/wordpress
+      WP_TESTS_DB_HOST: 127.0.0.1
+      WP_MULTISITE: ${{ matrix.mode == 'multisite' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          integration: 'true'
+      # The WordPress core copy the suite boots; the version is the one the sites run
+      # (docs/DECISIONS.md), matching wp-phpunit in tests/Integration/composer.json.
+      - name: Download WordPress
+        env:
+          WP_VERSION: '7.0.8'
+        run: |
+          mkdir -p "$WP_TESTS_ABSPATH"
+          curl -fsSL "https://wordpress.org/wordpress-${WP_VERSION}.tar.gz" | tar -xz -C "$WP_TESTS_ABSPATH" --strip-components=1
+      - run: composer test:integration
+
+  # cspell over the repository, as `npm run spell` runs it locally (the shared `spell-check` skill's
+  # job). It needs no PHP, so it stands beside the chain rather than in it.
+  spell:
+    name: Spell check
+    if: ${{ !github.event.repository.private || vars.RUN_REMOTE_CI == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run spell
+
+  # The one check a ruleset requires from this workflow.
+  ci:
+    name: CI
+    needs: [checks, legs, integration, spell]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The switch is off: say so, and report success having run nothing.
+      - name: Say that the switch skipped the chain
+        if: ${{ !(!github.event.repository.private || vars.RUN_REMOTE_CI == 'true') }}
+        run: echo "::notice::No chain ran. This repository is private and RUN_REMOTE_CI is not 'true', so this success proves nothing about the code."
+      # `skipped` and `cancelled` fail as well as `failure`: a job that did not run proved nothing.
+      - name: Every needed job succeeded
+        if: ${{ !github.event.repository.private || vars.RUN_REMOTE_CI == 'true' }}
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Needed job results: $RESULTS"
+          # An empty list would run no iterations and pass having read nothing.
+          if [ -z "$RESULTS" ]; then echo "::error::No needed job results to read"; exit 1; fi
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "::error::A needed job reported $result"
+              exit 1
+            fi
+          done
