@@ -1,4 +1,4 @@
-Written against v0.27.0.
+Written against v0.27.1.
 
 The inputs of `ci.yml`, which a caller passes with `with:`. Every input has a default, so a caller that passes none runs the chain with those defaults. Job ids in a list are separated by spaces. The source of truth is the `on.workflow_call.inputs` block of [`.github/workflows/ci.yml`](https://github.com/UAMS-Web/uams-ci-workflows/blob/main/.github/workflows/ci.yml) at the tag a caller pins.
 

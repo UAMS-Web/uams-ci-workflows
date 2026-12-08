@@ -1,4 +1,4 @@
-Written against v0.27.0.
+Written against v0.27.1.
 
 `codeql.yml` runs CodeQL on a caller's repository and leaves named paths out of the analysis. CodeQL default setup cannot exclude a path, so a repository with vendored third-party code gets alerts it cannot fix. A repository that needs an exclusion calls this workflow instead of keeping its own copy of the steps.
 
