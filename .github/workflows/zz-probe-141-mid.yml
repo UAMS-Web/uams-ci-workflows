@@ -1,0 +1,30 @@
+name: Probe 141 mid (temporary)
+on:
+  workflow_call:
+    inputs:
+      on:
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  fixed:
+    name: Fixed job
+    if: inputs.on
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran
+  mx:
+    name: Matrix (${{ matrix.os }}${{ matrix.n > 1 && ', two' || '' }})
+    if: inputs.on
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+        n: [1]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: echo ran
+  mutation:
+    name: Mutation
+    if: inputs.on
+    uses: ./.github/workflows/zz-probe-141-inner.yml

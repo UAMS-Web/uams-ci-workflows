@@ -1,0 +1,19 @@
+name: Probe 141 inner (temporary)
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran
+  leg:
+    name: Leg (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: echo ran

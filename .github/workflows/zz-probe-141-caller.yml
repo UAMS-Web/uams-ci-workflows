@@ -1,0 +1,15 @@
+name: Probe 141 (temporary)
+on:
+  push:
+    branches: [141-runner-legs-skipped-jobs]
+permissions:
+  contents: read
+jobs:
+  off:
+    uses: ./.github/workflows/zz-probe-141-mid.yml
+    with:
+      on: false
+  on:
+    uses: ./.github/workflows/zz-probe-141-mid.yml
+    with:
+      on: true
