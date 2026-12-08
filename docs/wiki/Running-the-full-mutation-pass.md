@@ -1,4 +1,4 @@
-Written against v0.27.0.
+Written against v0.27.1.
 
 The `mutate` job mutates only what a change touches on a pull request or a push, and every PHP file under `mutate-paths` on a scheduled or manually dispatched run. The full pass is the one that catches drift from a dependency or tooling change, so a caller gives its own workflow a schedule.
 
