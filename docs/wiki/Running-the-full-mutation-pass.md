@@ -8,7 +8,7 @@ The `mutate` job mutates only what a change touches on a pull request or a push,
 | `schedule`, `workflow_dispatch` | every tracked PHP file under `mutate-paths`, whatever `mutate-shards` is | `mutate-full-timeout-minutes` (`180`) |
 | any other event, or a pushed commit with no parent | everything `composer mutate` covers | `mutate-timeout-minutes` |
 
-A pull request or push that changes no PHP file under `mutate-paths`, or whose changed files produce no mutants, passes with a line saying there was nothing to mutate.
+A pull request or push that changes no PHP file under `mutate-paths`, or whose changed files produce no mutants, passes with a line saying there was nothing to mutate. A shard of a split pass that produces no mutants passes the same way only when every file it names carries a `@pest-mutate-ignore` marker; one that names an unmarked file fails.
 
 ## Steps
 
