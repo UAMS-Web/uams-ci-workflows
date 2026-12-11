@@ -33,3 +33,13 @@ Every entry heading is `## YYYY-MM-DD`, a space, and a short title. Leave exactl
 **Rejected.** Publishing the template wholesale: it drops `mutate-ignore` and brings the `php-version` restructure unreviewed. Adding `mutate-ignore` to the template first, then publishing it wholesale: byte-identical at once, but it waits on a change in another repository and still takes the restructure. The identical-copy criterion on #55 is therefore met after #752, not by this change.
 
 **Companion.** UAMS-Web/uams-ci-workflows#55 and UAMS-Web/uams-claude-skills#752.
+
+## 2026-12-11 A changed-files `mutate` run loads the base branch's latest full-pass report (#163)
+
+**Decision.** Each scheduled or dispatched full pass keeps the coverage report it builds beyond one day, and a pull request's or push's changed-files run downloads the newest one for its base branch. A run that cannot get it runs its own initial suite and says so. The build is #162.
+
+**Why.** It costs no extra suite run per pull request, where the documented full coverage run of `UAMS-Web/uams-statamic` is about 89 minutes on 4 CPUs. The accepted limit: the report predates the pull request's own test changes, so a test the pull request adds is not in it, and the job prints the commit the report was built on.
+
+**Rejected.** A coverage job on every pull request: always current, but each pull request pays a full coverage run, which would likely hit its own time limit on that suite. Mutating covered tests only: builds no report, but depends on the caller's `covers()` discipline, which has not been measured.
+
+**Companion.** UAMS-Web/uams-ci-workflows#163 and UAMS-Web/uams-ci-workflows#162.
