@@ -43,3 +43,13 @@ Every entry heading is `## YYYY-MM-DD`, a space, and a short title. Leave exactl
 **Rejected.** A coverage job on every pull request: always current, but each pull request pays a full coverage run, which would likely hit its own time limit on that suite. Mutating covered tests only: builds no report, but depends on the caller's `covers()` discipline, which has not been measured.
 
 **Companion.** UAMS-Web/uams-ci-workflows#163 and UAMS-Web/uams-ci-workflows#162.
+
+## 2026-12-11 A changed-files `mutate` run uses the full-pass report only to choose its tests (#162)
+
+**Decision.** A changed-files run reads the base branch's newest full-pass report to pick the test files that ran a changed file, adds the test files the change touches, collects coverage from those under the caller's `mutate-changed-coverage-command`, and mutates against that fresh report. The report is kept in the Actions cache. This replaces the loading of the base report described by the #163 entry.
+
+**Why.** A mutant's tests are picked by line number, so a report built on another commit reads added lines as uncovered and runs the wrong tests for moved ones. The cache, unlike another run's artifact, needs no `actions: read`, which a reusable workflow cannot request without failing callers that do not grant it. The accepted limit: a test that did not reach a changed file when the report was built, and that the change does not touch, is not chosen.
+
+**Rejected.** Loading the base report as it stands (the #163 design): wrong results on any change that moves a line. Coverage from the whole suite on each pull request: about 89 minutes on 4 CPUs for `UAMS-Web/uams-statamic`. Passing the chosen files as arguments: Paratest takes one path.
+
+**Companion.** UAMS-Web/uams-ci-workflows#162 and UAMS-Web/uams-ci-workflows#163.

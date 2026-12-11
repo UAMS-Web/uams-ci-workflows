@@ -109,6 +109,24 @@ A pull request or push that changes no PHP file under `mutate-paths`, or whose c
 
 **Note:** `mutate: false` skips the job on every event, and the `mutate-ignore` job with it unless `mutate-ignore: true`. See [Inputs](Inputs.md).
 
+## Shortening a changed-files run
+
+A pull request or a push otherwise starts with the plugin's run of the whole suite under coverage, even for a one-line change. `mutate-changed-coverage-command` runs only the test files that cover the changed files:
+
+```yaml
+with:
+  mutate-shared-coverage: true
+  mutate-changed-coverage-command: vendor/bin/pest --parallel --coverage-php="$MUTATE_COVERAGE_OUT"
+```
+
+1. Each full pass keeps its coverage report in the Actions cache. It needs `mutate-shared-coverage: true` and the schedule or dispatch of the full pass, on the default branch and on any other branch whose pull requests should use it.
+2. A changed-files run restores the newest report its branch can read and uses it only to choose test files: those that ran any line of a changed file, plus the test files the change touches. A touched file that no suite of `phpunit.xml` holds is left out.
+3. The command runs with `--configuration` naming a copy of `phpunit.xml` (or `phpunit.xml.dist`) whose one suite lists those files, and writes its report to `MUTATE_COVERAGE_OUT`. Mutants are matched against that report, so the line numbers are the pull request's own.
+
+The log names the cache entry and the commit the report was built on, then every test file chosen. The run takes the plugin's own initial suite, and says why, when no report is in the cache, the report cannot be read, it names a test class with no file in the checkout (such as one renamed since), no test file is chosen, there is no PHPUnit configuration, the chosen tests fail, or their coverage reaches no line of a changed file that has lines to reach. GitHub drops a cache entry nothing has read for seven days, so a weekly full pass with no pull request in between can leave none.
+
+A test that did not reach a changed file when the report was built, and that the change does not touch, is not chosen: a mutant only it would kill is reported as untested or uncovered, never as killed. Under a `composer mutate` that runs covered-only, a line only such a test reaches is not mutated at all. Leave `--parallel` out of a suite that cannot run in parallel. It needs a Pest mutate plugin that loads an existing report (UAMS-Web/patches-pest-plugin-mutate#138).
+
 ## Reference
 
 - [Inputs](Inputs.md): `mutate`, `mutate-paths`, `mutate-timeout-minutes`, `mutate-full-timeout-minutes`, `mutate-shards`, `mutate-advisory`, `mutate-submodules`, `mutate-submodules-recursive`, the `mutate-submodules-token` secret, `mutate-wordpress` with its `-version`, `-multisite`, `-database-image` and `-env` inputs, and `mutate-shared-coverage` with the `mutate-coverage-command`, `-serial-command` and `-timeout-minutes` inputs.
