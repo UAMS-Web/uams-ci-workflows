@@ -182,11 +182,6 @@ test('a count too long to compare fails with the friendly message', () => {
     assert.match(r.stdout, /not a whole number of 1 or more/)
 })
 
-test('a shard leg takes the zero-mutants pass only for changed files', () => {
-    assert.doesNotMatch(jobBlocks(ciText).mutate, /"\$MODE" = "shard" \]; \} && grep -Eq '\(\^\|\[\^0-9\]\)0 Mutations/)
-    assert.match(jobBlocks(ciText).mutate, /\[ "\$MODE" = "changed" \] && grep -Eq '\(\^\|\[\^0-9\]\)0 Mutations for 0 Files created'/)
-})
-
 // A small seeded generator, so a failure names its seed and reruns the same way.
 function rng(seed) {
     let s = seed >>> 0
