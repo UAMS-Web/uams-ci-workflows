@@ -1,5 +1,5 @@
 name: Mutation chain
-# cspell:ignore DOMX fnmatch ksort mapfile
+# cspell:ignore DOMX fnmatch getconf ksort mapfile NPROCESSORS ONLN
 
 # The mutation jobs of the shared chain (UAMS-Web/uams-ci-workflows#100): `mutate-ignore`, `mutate-plan`,
 # `mutate-coverage` and `mutate`. `ci.yml` calls this workflow as its `mutation` job, after `rector` and `phpstan`, with
@@ -902,7 +902,9 @@ jobs:
             echo "::warning::The base report could not be read, so $own."
             exit 0
           fi
-          mapfile -t tests < <(tr -d '\r' < "$work/tests.txt")
+          # A loop, since macOS ships a bash with no `mapfile`
+          tests=()
+          while IFS= read -r line; do tests+=("$line"); done < <(tr -d '\r' < "$work/tests.txt")
           if [ "${#tests[@]}" -eq 0 ]; then
             echo "No test file ran a changed file or is touched by this change, so $own."
             exit 0
@@ -962,7 +964,7 @@ jobs:
             exit 0
           fi
           # A mutant's time limit is sized from this, and a few quick tests would leave too little to load the suite
-          seconds=$(( took * $(nproc) ))
+          seconds=$(( took * $(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN || echo 4) ))
           if [ "$seconds" -lt 120 ]; then seconds=120; fi
           echo "PEST_MUTATE_COVERAGE_REPORT=$MUTATE_COVERAGE_OUT" >> "$GITHUB_ENV"
           echo "PEST_MUTATE_SUITE_SECONDS=$seconds" >> "$GITHUB_ENV"
