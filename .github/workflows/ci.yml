@@ -277,6 +277,10 @@ on:
         description: The shell command the encoding-guard job runs after a locked Composer install.
         type: string
         default: ''
+      php-checks:
+        description: Run composer-validate, pint, rector and phpstan, and set up PHP in vite-build. Pass false in a repository with no PHP, such as a JavaScript package (UAMS-Web/uams-ci-workflows#165), together with pest, mutate and changed-tests false, since those jobs need the PHP ones and a skipped job whose input is on fails the chain. vitest and vite-build then run without them.
+        type: boolean
+        default: true
       vitest:
         description: Run the vitest job, which runs vitest-command after npm ci.
         type: boolean
@@ -396,6 +400,7 @@ permissions:
 jobs:
   composer-validate:
     name: Composer validate (composer.lock freshness) (${{ matrix.os }})
+    if: inputs.php-checks
     # Legs: Linux only. It compares composer.json and composer.lock, which read the same on any platform.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -517,6 +522,7 @@ jobs:
 
   pint:
     name: Pint (${{ matrix.os }})
+    if: inputs.php-checks
     needs: [composer-validate, synced-files]
     # Legs: Linux only. Pint formats PHP source and reads the same rules on any platform.
     runs-on: ${{ matrix.os }}
@@ -560,6 +566,7 @@ jobs:
 
   rector:
     name: Rector (${{ matrix.os }})
+    if: inputs.php-checks
     needs: [pint]
     # Legs: Linux only. Rector reads PHP source and its own config; the result does not depend on the platform.
     runs-on: ${{ matrix.os }}
@@ -603,6 +610,7 @@ jobs:
 
   phpstan:
     name: PHPStan (${{ matrix.os }})
+    if: inputs.php-checks
     needs: [pint]
     # Legs: Linux only. PHPStan analyses PHP source; the result does not depend on the platform.
     runs-on: ${{ matrix.os }}
@@ -869,7 +877,8 @@ jobs:
 
   vitest:
     name: JS unit tests (${{ matrix.os }})
-    if: inputs.vitest
+    # `pint` is skipped with `php-checks: false`, which would skip this job too without a status function (UAMS-Web/uams-ci-workflows#165).
+    if: ${{ !cancelled() && inputs.vitest && (needs.pint.result == 'success' || !inputs.php-checks) }}
     needs: [pint]
     # Legs: all three. Evidence (UAMS-Web/uams-claude-skills#478): the suite is platform-gated, Windows skips 10 tests and the others 5, so the job runs different tests per platform. Suites can fork real git and Node processes, and durations differ by machine.
     runs-on: ${{ matrix.os }}
@@ -904,7 +913,8 @@ jobs:
 
   vite-build:
     name: Vite build (${{ matrix.os }})
-    if: inputs.vite-build
+    # `pint` is skipped with `php-checks: false`, which would skip this job too without a status function (UAMS-Web/uams-ci-workflows#165).
+    if: ${{ !cancelled() && inputs.vite-build && (needs.pint.result == 'success' || !inputs.php-checks) }}
     needs: [pint]
     # Legs: Linux only. Seeded fault failed on all three platforms and the control passed on all three (UAMS-Web/uams-claude-skills#478), so one platform sees what three do.
     runs-on: ${{ matrix.os }}
@@ -936,10 +946,13 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+        if: inputs.php-checks
       - uses: ./.github/actions/setup
+        if: inputs.php-checks
         with:
           php-version: ${{ steps.php.outputs.minor }}
       - name: Report pinned and installed PHP
+        if: inputs.php-checks
         shell: bash
         env:
           PINNED: ${{ steps.php.outputs.pinned }}
@@ -1332,7 +1345,8 @@ jobs:
       - name: Every needed job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SWITCHED_OFF: ${{ format('{0}{1}{2}{3}{4}{5}{6}{7}{8}{9}{10}{11}', !inputs.pest && 'pest ' || '', !inputs.encoding-guard && 'encoding-guard ' || '', !inputs.vitest && 'vitest ' || '', !inputs.vite-build && 'vite-build ' || '', !inputs.mutation-smoke && 'mutation-smoke ' || '', !inputs.floor-lint && 'floor-lint ' || '', !inputs.download-archive && 'download-archive ' || '', !inputs.phpcs && 'phpcs ' || '', !inputs.guard && 'guard ' || '', !inputs.dev-lint && 'dev-lint ' || '', !inputs.changed-tests && 'changed-tests ' || '', (!inputs.mutate && !inputs.mutate-ignore) && 'mutation ' || '') }}
+          SWITCHED_OFF: ${{ format('{0}{1}{2}{3}{4}{5}{6}{7}{8}{9}{10}{11}{12}', !inputs.pest && 'pest ' || '', !inputs.encoding-guard && 'encoding-guard ' || '', !inputs.vitest && 'vitest ' || '', !inputs.vite-build && 'vite-build ' || '', !inputs.mutation-smoke && 'mutation-smoke ' || '', !inputs.floor-lint && 'floor-lint ' || '', !inputs.download-archive && 'download-archive ' || '', !inputs.phpcs && 'phpcs ' || '', !inputs.guard && 'guard ' || '', !inputs.dev-lint && 'dev-lint ' || '', !inputs.changed-tests && 'changed-tests ' || '', (!inputs.mutate && !inputs.mutate-ignore) && 'mutation ' || '', !inputs.php-checks && 'composer-validate pint rector phpstan ' || '') }}
+          PHP_CHECKS: ${{ inputs.php-checks }}
         run: |
           results=$(echo "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"')
           echo "Needed job results:"
@@ -1343,7 +1357,9 @@ jobs:
           while read -r id result; do
             if [ "$result" = "success" ]; then continue; fi
             if [ "$result" = "skipped" ] && [[ " $SWITCHED_OFF" == *" $id "* ]]; then continue; fi
-            echo "::error::$id reported $result"
+            why=""
+            if [ "$result" = "skipped" ] && [ "${PHP_CHECKS:-}" = "false" ]; then why=". It needs the PHP jobs: with php-checks false, set its input to false too"; fi
+            echo "::error::$id reported $result$why"
             failed=1
           done <<< "$results"
           exit "$failed"

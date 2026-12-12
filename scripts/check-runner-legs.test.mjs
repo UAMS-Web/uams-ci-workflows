@@ -387,3 +387,14 @@ test('the command reads conclusions from a names file: 0 with them, 1 with them 
     assert.equal(bad.status, 1)
     assert.match(bad.stderr, /job `mutate-plan` is switched off by `mutate` but ran on ubuntu-latest/)
 })
+
+test('a gate written after a status function is read (#165)', () => {
+    const text = [
+        'on:', '  workflow_call:', '    inputs:', '      vitest:', '        default: false',
+        'jobs:', '  vitest:', '    name: JS', "    if: ${{ !cancelled() && inputs.vitest && (needs.pint.result == 'success' || !inputs.php-checks) }}",
+        '    # Legs: Linux only. x', '    runs-on: ubuntu-latest', '',
+    ].join('\n')
+    const job = parseWorkflow(text).jobs.vitest
+    assert.deepEqual(job.gates, ['vitest'])
+    assert.equal(expectedRunners(job, { vitest: 'false' }), 'off')
+})

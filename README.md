@@ -24,6 +24,8 @@ jobs:
     # fails unless every needed job reports success; copy the steps from the caller template
 ```
 
+A repository with no PHP passes `php-checks: false`; the wiki shows the [JavaScript caller](https://github.com/UAMS-Web/uams-ci-workflows/wiki/Calling-the-CI-chain#a-repository-with-no-php).
+
 The caller template, with the `CI` job's steps, is `.claude/skills/code-quality/templates/ci.yml` in `UAMS-Web/uams-claude-skills`. The wiki's [Calling the CI chain](https://github.com/UAMS-Web/uams-ci-workflows/wiki/Calling-the-CI-chain) walks through it, including what the calling repository must carry.
 
 ## Development
