@@ -518,7 +518,19 @@ jobs:
 
       # Fails, naming the job, when a job is missing from the `needs:` list of `CI` or a
       # fixed required name is reported by no job. Allow-list: .github/aggregate-needs-allow.json.
-      - run: node .claude/skills/code-quality/scripts/check-aggregate-needs.mjs
+      # A repository with no PHP may not receive the `code-quality` skill, which ships the script, so with `php-checks`
+      # off an absent script is a notice. With it on, `node` fails on the absent file as before (UAMS-Web/uams-ci-workflows#165).
+      - name: Check the aggregate job's needs
+        shell: bash
+        env:
+          PHP_CHECKS: ${{ inputs.php-checks }}
+        run: |
+          script=.claude/skills/code-quality/scripts/check-aggregate-needs.mjs
+          if [ "$PHP_CHECKS" = "false" ] && [ ! -f "$script" ]; then
+            echo "::notice::$script is not in this repository, so the aggregate job's needs were not checked."
+          else
+            node "$script"
+          fi
 
   pint:
     name: Pint (${{ matrix.os }})
