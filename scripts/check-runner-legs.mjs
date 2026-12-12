@@ -82,6 +82,8 @@ export function parseWorkflow(text, readNested = null) {
         if (!job) continue
         if ((m = line.match(/^ {4}name:\s*(.*)$/))) job.name = unquote(m[1])
         else if ((m = line.match(/^ {4}if:\s*(?:\$\{\{\s*)?(inputs\.[A-Za-z0-9_-]+(?:\s*\|\|\s*inputs\.[A-Za-z0-9_-]+)*)\s*(?:\}\})?\s*$/))) job.gates = [...m[1].matchAll(/inputs\.([A-Za-z0-9_-]+)/g)].map((g) => g[1])
+        // A job that must outlive a skipped job it needs spells its gate after a status function (UAMS-Web/uams-ci-workflows#165)
+        else if ((m = line.match(/^ {4}if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*inputs\.([A-Za-z0-9_-]+)\s*&&/))) job.gates = [m[1]]
         else if ((m = line.match(/^ {4}runs-on:\s*(.*)$/))) job.runsOn = unquote(m[1])
         else if ((m = line.match(/^ {4}# Legs:\s*(.*)$/))) job.legs = m[1]
         else if ((m = line.match(/^ {4}uses:\s*(\.\/\S+)\s*$/))) job.uses = m[1]

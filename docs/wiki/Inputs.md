@@ -74,6 +74,7 @@ See [Running the full mutation pass](Running-the-full-mutation-pass.md).
 | --- | --- | --- | --- |
 | `encoding-guard` | boolean | `false` | Run the `encoding-guard` job. |
 | `encoding-guard-command` | string | empty | The command it runs after a locked Composer install. |
+| `php-checks` | boolean | `true` | Run `composer-validate`, `pint`, `rector` and `phpstan`, and set up PHP in `vite-build`. Pass `false` in a repository with no PHP, with `pest`, `mutate` and `changed-tests` also `false`. See [Calling the CI chain](Calling-the-CI-chain.md#a-repository-with-no-php). Added after v0.28.2. |
 | `vitest` | boolean | `false` | Run the `vitest` job. |
 | `vitest-command` | string | `npm run test:js` | The command it runs after `npm ci`. |
 | `vite-build` | boolean | `false` | Run the `vite-build` job. |

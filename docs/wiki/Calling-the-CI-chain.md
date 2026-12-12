@@ -60,7 +60,26 @@ Once a run is green, a ruleset on `main` requires `CI` (with `Attribution footer
 
 **Warning:** a private repository that gates its jobs on a `RUN_REMOTE_CI` variable adds `if: vars.RUN_REMOTE_CI == 'true'` to the `checks` job. With the switch off, a gated `CI` lets a pull request merge with no job run, and a `CI` without the gate fails every pull request. Require `CI` only where the workflow genuinely runs on every pull request.
 
-## Next
+## A repository with no PHP
+
+A JavaScript package calls the same chain with the PHP jobs switched off:
+
+```yaml
+jobs:
+  checks:
+    uses: UAMS-Web/uams-ci-workflows/.github/workflows/ci.yml@<tag>
+    with:
+      php-checks: false
+      pest: false
+      mutate: false
+      changed-tests: false
+      vitest: true
+      vite-build: true
+```
+
+`php-checks: false` skips `composer-validate`, `pint`, `rector` and `phpstan`, so the repository needs no `composer.json` and no `.github/actions/setup`. `pest`, `mutate` and `changed-tests` default to on and need those jobs, so each is passed `false`: a job left on is skipped and fails the chain, which says so. `vitest` and `vite-build` run `npm ci` and their commands, `npm run test:js` and `npm run build` unless `vitest-command` and `vite-build-command` say otherwise. `synced-files`, `no-emoji` and `aggregate-needs` run as in any caller, so the repository carries the synced skills they read.
+
+
 
 - [Choosing runners for each job](Choosing-runners-for-each-job.md)
 - [Turning on optional jobs](Turning-on-optional-jobs.md)
