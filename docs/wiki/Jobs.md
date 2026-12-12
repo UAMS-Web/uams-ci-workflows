@@ -4,13 +4,13 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 
 | Job id | Check name | Runners | Switched by |
 | --- | --- | --- | --- |
-| `composer-validate` | Composer validate (composer.lock freshness) | Linux only | always on |
+| `composer-validate` | Composer validate (composer.lock freshness) | Linux only | `php-checks` |
 | `synced-files` | Synced files (no hand-edited rules or skills) | Linux only | always on |
 | `no-emoji` | No emoji in durable records | Linux only | always on |
 | `aggregate-needs` | Aggregate needs | Linux only | always on |
-| `pint` | Pint | Linux only | always on |
-| `rector` | Rector | Linux only | always on |
-| `phpstan` | PHPStan | Linux only | always on |
+| `pint` | Pint | Linux only | `php-checks` |
+| `rector` | Rector | Linux only | `php-checks` |
+| `phpstan` | PHPStan | Linux only | `php-checks` |
 | `mutation` | Mutation (calls `mutate.yml`; holds the four jobs below) | none of its own | `mutate` or `mutate-ignore` |
 | `mutate-ignore` | Mutation annotations (none inert) | all three | `mutate` or `mutate-ignore` |
 | `mutate-plan` | Plan the mutation shards | Linux only | `mutate` |
