@@ -74,7 +74,7 @@ on:
         type: string
         default: ''
       mutate-shards:
-        description: The number of jobs a scheduled or manually dispatched run splits the full mutation pass across (UAMS-Web/uams-ci-workflows#62). Each job mutates its own share of the PHP files under mutate-paths, balanced by file size, under mutate-full-timeout-minutes. The count is clamped to the number of files and to 100, and a plan clamped to one job still mutates only the files under mutate-paths; a value that is not a whole number of 1 or more fails the run. The default 1 runs one job that mutates every PHP file under mutate-paths, not everything composer mutate covers (UAMS-Web/uams-ci-workflows#134); a pull request or a push mutates only the changed files in one job whatever this is.
+        description: The number of jobs a scheduled or manually dispatched run splits the full mutation pass across, and a pull request or a push splits its changed files across (UAMS-Web/uams-ci-workflows#62). Each job mutates its own share of the PHP files under mutate-paths, balanced by file size, under mutate-full-timeout-minutes. The count is clamped to the number of files and to 100, and a plan clamped to one job still mutates only the files under mutate-paths; a value that is not a whole number of 1 or more fails the run. The default 1 runs one job that mutates every PHP file under mutate-paths, not everything composer mutate covers (UAMS-Web/uams-ci-workflows#134); a pull request or a push splits the PHP files it changes the same way, across at most this many jobs and never more than it changes, each held to mutate-timeout-minutes (UAMS-Web/uams-ci-workflows#189); a pull request that changes fewer than two runs one job as before.
         type: number
         default: 1
       mutate-shared-coverage:
@@ -303,7 +303,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # Depth 2, so a pull request or a push can read its changed files from HEAD against its first parent, as the
+      # `mutate` job's selection does (UAMS-Web/uams-ci-workflows#189).
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       # Largest files first, each to the shard with the least total size so far (the file count breaks a tie, so a run
       # of empty files cannot leave a shard with none). Size stands in for the mutant count, which is not known before
       # the run; each leg reports its own count and duration so a caller can re-balance from one run.
@@ -319,17 +323,35 @@ jobs:
             echo "::error::mutate-shards is '$SHARDS', which is not a whole number of 1 or more"
             exit 1
           fi
+          list=$(mktemp)
+          sizes=$(mktemp)
+          what="PHP file(s) under $MUTATE_PATHS"
           case "$EVENT" in
-            schedule|workflow_dispatch) ;;
+            schedule|workflow_dispatch)
+              git ls-files -z -- $MUTATE_PATHS > "$list"
+              ;;
+            pull_request|push)
+              # A pull request or a push shards the files it changes, read as the `mutate` job reads them. One shard, a
+              # commit it cannot read, or fewer than two changed files leaves the one leg that selects its own files.
+              if [ "$SHARDS" -eq 1 ] || ! git rev-parse --verify --quiet HEAD^1 > /dev/null; then
+                echo "shards=$single" >> "$GITHUB_OUTPUT"
+                echo "A $EVENT run mutates the changed files in one job."
+                exit 0
+              fi
+              if [ "$EVENT" = "pull_request" ] && ! git rev-parse --verify --quiet HEAD^2 > /dev/null; then
+                echo "shards=$single" >> "$GITHUB_OUTPUT"
+                echo "HEAD is not a merge commit, so the mutate job reports it."
+                exit 0
+              fi
+              git diff -z --name-only --diff-filter=AMR HEAD^1 HEAD -- $MUTATE_PATHS > "$list"
+              what="changed PHP file(s) under $MUTATE_PATHS"
+              ;;
             *)
               echo "shards=$single" >> "$GITHUB_OUTPUT"
               echo "A $EVENT run mutates the changed files in one job."
               exit 0
               ;;
           esac
-          list=$(mktemp)
-          sizes=$(mktemp)
-          git ls-files -z -- $MUTATE_PATHS > "$list"
           count=0
           while IFS= read -r -d '' f; do
             [[ "$f" == *.php ]] || continue
@@ -342,13 +364,19 @@ jobs:
             printf '%s\t%s\n' "$(wc -c < "$f" | tr -d ' ')" "$f" >> "$sizes"
             count=$((count + 1))
           done < "$list"
-          if [ "$count" -eq 0 ]; then
-            echo "::error::No tracked PHP file under $MUTATE_PATHS, so there is nothing to shard"
-            exit 1
-          fi
           n=$SHARDS
           if [ "$n" -gt 100 ]; then n=100; fi
           if [ "$n" -gt "$count" ]; then n=$count; fi
+          if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "push" ]; then
+            if [ "$n" -lt 2 ]; then
+              echo "shards=$single" >> "$GITHUB_OUTPUT"
+              echo "$count $what: one job, as there is nothing to split."
+              exit 0
+            fi
+          elif [ "$count" -eq 0 ]; then
+            echo "::error::No tracked PHP file under $MUTATE_PATHS, so there is nothing to shard"
+            exit 1
+          fi
           json=$(LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 "$sizes" | awk -F '\t' -v n="$n" '
             BEGIN { for (i = 0; i < n; i++) { load[i] = 0; files[i] = 0; paths[i] = "" } }
             {
@@ -368,7 +396,7 @@ jobs:
               }
               print out "]"
             }')
-          echo "$count PHP file(s) under $MUTATE_PATHS split into $n shard(s) (asked for $SHARDS)."
+          echo "$count $what split into $n shard(s) (asked for $SHARDS)."
           echo "shards=$json" >> "$GITHUB_OUTPUT"
 
   # Produces one PHP coverage report of the whole suite for a scheduled or manually dispatched full pass, and has every
@@ -705,7 +733,8 @@ jobs:
       # On a pull request or a push, mutate only the PHP files under mutate-paths that it adds,
       # changes or renames, read from HEAD against its first parent: the merge commit on a pull
       # request, so a later change on the base branch is not counted, and the pushed commit on a
-      # push (a squash-merged pull request is one commit). A run that changes none passes with the
+      # push (a squash-merged pull request is one commit). With mutate-shards above 1 the plan splits those files
+      # across legs and each leg carries its own (UAMS-Web/uams-ci-workflows#189). A run that changes none passes with the
       # reason printed. A scheduled or manually dispatched run mutates the files its plan lists, which are the
       # tracked PHP files under mutate-paths (UAMS-Web/uams-ci-workflows#134); a push of a commit with no parent
       # mutates everything `composer mutate` covers (UAMS-Web/uams-claude-skills#532).
@@ -726,7 +755,9 @@ jobs:
               echo "::error::Shard $((SHARD_ID + 1)) of $SHARD_OF has no files, so it would mutate everything."
               exit 1
             fi
-            echo "mode=shard" >> "$GITHUB_OUTPUT"
+            # A leg of a pull request or a push stays a changed-files run, so the changed-files coverage and the pass on
+            # a zero-mutant file apply to it (UAMS-Web/uams-ci-workflows#189).
+            case "$EVENT" in pull_request|push) echo "mode=changed" >> "$GITHUB_OUTPUT" ;; *) echo "mode=shard" >> "$GITHUB_OUTPUT" ;; esac
             echo "paths=$SHARD_PATHS" >> "$GITHUB_OUTPUT"
             echo "Mutating shard $((SHARD_ID + 1)) of $SHARD_OF:"
             printf '%s\n' "$SHARD_PATHS" | tr ',' '\n'
