@@ -78,6 +78,12 @@ name: CI chain
 # The `mutate-ignore` job scans whichever of `app`, `src` and `tests` exist unless the caller names paths in
 # `mutate-ignore-paths` (UAMS-Web/uams-claude-skills#534), for a source tree elsewhere such as a plugin's `includes`.
 #
+# The `mutate-ignore-breadth` job runs whenever `mutate` does (UAMS-Web/uams-ci-workflows#173). It runs the `pest-testing`
+# skill's check-mutate-ignore-breadth.php, which counts the mutants each annotation removes with the installed plugin and
+# fails on one that removes none or too many, outside the caller's `tests/mutate-ignore-breadth.baseline.json`. It reads
+# the same `mutate-ignore-paths`, takes `mutate-ignore-breadth-timeout-minutes` (default 60), and passes with a notice
+# for a caller that does not have the script.
+#
 # What the `mutate` job mutates depends on the caller's event (UAMS-Web/uams-claude-skills#532). A pull request and
 # a push mutate only the PHP files under `mutate-paths` that the commit adds, changes or renames, so a run costs what
 # the change costs and not what the code base has grown to. A `schedule` or `workflow_dispatch` run mutates everything
@@ -205,6 +211,10 @@ on:
         description: The number of jobs a scheduled or manually dispatched run splits the full mutation pass across (UAMS-Web/uams-ci-workflows#62). Each job mutates its own share of the PHP files under mutate-paths, balanced by file size, under mutate-full-timeout-minutes. The count is clamped to the number of files and to 100, and a plan clamped to one job still mutates only the files under mutate-paths; a value that is not a whole number of 1 or more fails the run. The default 1 runs one job that mutates every PHP file under mutate-paths, not everything composer mutate covers (UAMS-Web/uams-ci-workflows#134); a pull request or a push mutates only the changed files in one job whatever this is.
         type: number
         default: 1
+      mutate-ignore-breadth-timeout-minutes:
+        description: The timeout, in minutes, of the mutate-ignore-breadth job, which measures how many mutants each `@pest-mutate-ignore` annotation removes (UAMS-Web/uams-ci-workflows#173), clamped to GitHub's 360-minute maximum. The `pre-push-check` rule records a run of over 15 minutes on one large repository.
+        type: number
+        default: 60
       mutate-ignore-paths:
         description: Space-separated paths the mutate-ignore job scans for `@pest-mutate-ignore` annotations (UAMS-Web/uams-claude-skills#534). Empty keeps the script's own default, whichever of app, src and tests exist. A WordPress plugin names its source directory, such as includes.
         type: string
@@ -684,6 +694,7 @@ jobs:
       mutate-coverage-timeout-minutes: ${{ inputs.mutate-coverage-timeout-minutes }}
       mutate-full-timeout-minutes: ${{ inputs.mutate-full-timeout-minutes }}
       mutate-ignore: ${{ inputs.mutate-ignore }}
+      mutate-ignore-breadth-timeout-minutes: ${{ inputs.mutate-ignore-breadth-timeout-minutes }}
       mutate-ignore-paths: ${{ inputs.mutate-ignore-paths }}
       mutate-parallel: ${{ inputs.mutate-parallel }}
       mutate-paths: ${{ inputs.mutate-paths }}
