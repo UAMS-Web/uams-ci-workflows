@@ -392,7 +392,7 @@ on:
         type: string
         default: ''
       changed-tests:
-        description: Run the changed-tests job, which runs a pull request's changed test files against the base branch's source and reports each file (UAMS-Web/uams-claude-skills#876, decided on #865). It reports and never gates, so only a comparison that could not run fails it. On by default (UAMS-Web/uams-claude-skills#1090); pass `false` to turn it off, as a suite whose unit tests need a database or host application must. Needs the `pest-testing` skill's changed-tests-against-base.mjs.
+        description: Run the changed-tests job, which runs a pull request's changed test files against the base branch's source and reports each file (UAMS-Web/uams-claude-skills#876, decided on #865). It reports and never gates, so only a comparison that could not run fails it. On an event other than a pull request it passes without checking out or installing anything (UAMS-Web/uams-ci-workflows#174). On by default (UAMS-Web/uams-claude-skills#1090); pass `false` to turn it off, as a suite whose unit tests need a database or host application must. Needs the `pest-testing` skill's changed-tests-against-base.mjs.
         type: boolean
         default: true
       changed-tests-paths:
@@ -1303,8 +1303,24 @@ jobs:
       run:
         shell: bash
     steps:
+      # Only a pull request has a base to compare against (UAMS-Web/uams-ci-workflows#174). On a push, a schedule or a
+      # manual dispatch the job checks out nothing and installs nothing, and passes, so `result` and a caller's `needs:`
+      # read `success` as before. The test matches the script's own: an event whose name starts with `pull_request`.
+      - name: Find a pull request to compare
+        id: event
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == pull_request* ]]; then
+            echo "compare=true" >> "$GITHUB_OUTPUT"
+            echo "$EVENT run: comparing the changed tests against the base branch."
+          else
+            echo "compare=false" >> "$GITHUB_OUTPUT"
+            echo "$EVENT is not a pull request, so there is nothing to compare; the job checks out and installs nothing."
+          fi
       # `fetch-depth: 0` is what makes the base branch present; without it the script fails and names that cause.
-      - uses: actions/checkout@v7
+      - if: steps.event.outputs.compare == 'true'
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Read the PHP pin
@@ -1325,10 +1341,12 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
-      - uses: ./.github/actions/setup
+      - if: steps.event.outputs.compare == 'true'
+        uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}
       - name: Report pinned and installed PHP
+        if: steps.event.outputs.compare == 'true'
         shell: bash
         env:
           PINNED: ${{ steps.php.outputs.pinned }}
@@ -1340,6 +1358,7 @@ jobs:
       # The base branch reaches the script through the environment (GITHUB_BASE_REF), and the paths through TEST_PATHS,
       # so no expression sits in `run:`. An empty path list is a configuration error and fails, never a silent pass.
       - name: Changed tests against base
+        if: steps.event.outputs.compare == 'true'
         env:
           TEST_PATHS: ${{ inputs.changed-tests-paths }}
         run: |
