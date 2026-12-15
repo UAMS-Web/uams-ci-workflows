@@ -1108,6 +1108,7 @@ jobs:
       # `--path` replaces the one `composer mutate` passes. On changed files and on a shard,
       # zero mutants is left to the check step, so Pest is told not to fail it.
       - name: Run mutation testing
+        id: mutation
         if: steps.select.outputs.mode != 'none'
         timeout-minutes: ${{ fromJSON(steps.limit.outputs.minutes) }}
         env:
@@ -1163,12 +1164,20 @@ jobs:
       # The script lists each untested and uncovered mutant again after its `FAIL` lines. Pest has printed every one of them
       # in the log above, with its diff, so that second list is left out and a count says how many (UAMS-Web/uams-ci-workflows#91);
       # the script's own status is the step's, through pipefail.
+      # When `Run mutation testing` was skipped, an earlier step failed and has already reported why, so a missing
+      # `mutate.log` is that failure's consequence and is named in one line rather than failed again
+      # (UAMS-Web/uams-ci-workflows#175). A run that happened and left no log still fails.
       - name: Check the mutation run
         if: always() && steps.select.outputs.mode != 'none'
         env:
           MODE: ${{ steps.select.outputs.mode }}
           PATHS: ${{ steps.select.outputs.paths }}
+          MUTATION_OUTCOME: ${{ steps.mutation.outcome }}
         run: |
+          if [ ! -f mutate.log ] && [ "$MUTATION_OUTCOME" = "skipped" ]; then
+            echo "Run mutation testing did not run, so there is no mutate.log; the step that failed before it holds the error."
+            exit 0
+          fi
           zero=false
           if grep -Eq '(^|[^0-9])0 Mutations for 0 Files created' <<< "$(sed "s/$(printf '\033')\[[0-9;]*m//g" mutate.log)" \
             && php -r 'exit(extension_loaded("pcov") && ini_get("pcov.enabled") ? 0 : 1);'; then
@@ -1209,7 +1218,12 @@ jobs:
           SHARD_ID: ${{ matrix.shard.id }}
           SHARD_OF: ${{ matrix.shard.of }}
           PATHS: ${{ steps.select.outputs.paths }}
+          MUTATION_OUTCOME: ${{ steps.mutation.outcome }}
         run: |
+          if [ ! -f mutate.log ] && [ "$MUTATION_OUTCOME" = "skipped" ]; then
+            echo "Run mutation testing did not run, so there is no mutate.log to report from."
+            exit 0
+          fi
           files=0
           if [ -n "$PATHS" ]; then files=$(printf '%s\n' "$PATHS" | tr ',' '\n' | grep -c .); fi
           echo "Leg $((SHARD_ID + 1)) of $SHARD_OF ($MODE): $files file(s) named"
