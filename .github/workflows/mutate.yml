@@ -1,8 +1,8 @@
 name: Mutation chain
 # cspell:ignore DOMX fnmatch getconf ksort mapfile NPROCESSORS ONLN
 
-# The mutation jobs of the shared chain (UAMS-Web/uams-ci-workflows#100): `mutate-ignore`, `mutate-plan`,
-# `mutate-coverage` and `mutate`. `ci.yml` calls this workflow as its `mutation` job, after `rector` and `phpstan`, with
+# The mutation jobs of the shared chain (UAMS-Web/uams-ci-workflows#100): `mutate-ignore`, `mutate-ignore-breadth`,
+# `mutate-plan`, `mutate-coverage` and `mutate`. `ci.yml` calls this workflow as its `mutation` job, after `rector` and `phpstan`, with
 # the same inputs, so one definition serves both entry points. A repository that wants only a mutation run, with none of
 # the lint and unit jobs, calls it directly from a workflow of its own (the wiki page "Running the full mutation pass"
 # shows one). The inputs, their defaults and the secret are those of `ci.yml`, and a test fails when the two disagree.
@@ -62,7 +62,7 @@ on:
         type: number
         default: 60
       mutate-ignore-paths:
-        description: Space-separated paths the mutate-ignore job scans for `@pest-mutate-ignore` annotations (UAMS-Web/uams-claude-skills#534). Empty keeps the script's own default, whichever of app, src and tests exist. A WordPress plugin names its source directory, such as includes.
+        description: Space-separated paths the mutate-ignore and mutate-ignore-breadth jobs scan for `@pest-mutate-ignore` annotations (UAMS-Web/uams-claude-skills#534). Empty keeps each script's own default, whichever of app, src and tests exist, and includes as well for mutate-ignore-breadth. A WordPress plugin names its source directory, such as includes.
         type: string
         default: ''
       mutate-paths:

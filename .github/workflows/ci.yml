@@ -98,8 +98,8 @@ name: CI chain
 # `success` for `result` and for the call job, which a caller's aggregate job and ruleset then see as green. A shard
 # that runs out of time counts as a failing shard: the run step is held to a limit short of the job's
 # `timeout-minutes`, so it fails, and the job with it, rather than being cancelled, which `continue-on-error` does not
-# cover (UAMS-Web/uams-ci-workflows#151). A shard cancelled by hand, or a `mutate-plan` or `mutate-coverage` that fails
-# or is cancelled, still fails `result`. The `mutate-plan`
+# cover (UAMS-Web/uams-ci-workflows#151). A shard cancelled by hand, or a `mutate-plan`, `mutate-coverage`, `mutate-ignore` or
+# `mutate-ignore-breadth` that fails or is cancelled, still fails `result`. The `mutate-plan`
 # job (in mutate.yml) still gates: it fails on a setup error (a `mutate-shards` value that is not a count, no tracked PHP file under
 # `mutate-paths`, a path the shard list cannot carry), not on a score. `mutate-submodules` names the caller's
 # submodules the `mutate` job checks out, by path, and `mutate-submodules-recursive` adds the ones nested in them. A
@@ -216,7 +216,7 @@ on:
         type: number
         default: 60
       mutate-ignore-paths:
-        description: Space-separated paths the mutate-ignore job scans for `@pest-mutate-ignore` annotations (UAMS-Web/uams-claude-skills#534). Empty keeps the script's own default, whichever of app, src and tests exist. A WordPress plugin names its source directory, such as includes.
+        description: Space-separated paths the mutate-ignore and mutate-ignore-breadth jobs scan for `@pest-mutate-ignore` annotations (UAMS-Web/uams-claude-skills#534). Empty keeps each script's own default, whichever of app, src and tests exist, and includes as well for mutate-ignore-breadth. A WordPress plugin names its source directory, such as includes.
         type: string
         default: ''
       mutate-paths:

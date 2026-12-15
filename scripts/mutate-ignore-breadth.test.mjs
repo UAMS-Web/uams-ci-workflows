@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { join, dirname } from 'node:path'
+import { join, dirname, delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { declaredInputs } from './chain-result.mjs'
 import { jobBlocks } from './php-pin.mjs'
@@ -37,7 +37,7 @@ const runOf = (name) => {
     return lines.join('\n')
 }
 
-/** Runs a step's text in a fresh directory laid out by `setup`, with `bin` first on PATH. */
+/** Runs a step's text under bash in a fresh directory, with a stand-in `php` first on PATH. Measured on macOS only. */
 const runStep = (name, { withScript, phpExit = 0, paths = '' }) => {
     const work = mkdtempSync(join(tmpdir(), 'breadth-'))
     try {
@@ -56,7 +56,7 @@ const runStep = (name, { withScript, phpExit = 0, paths = '' }) => {
         writeFileSync(output, '')
         const out = spawnSync('bash', ['-e', '-c', runOf(name)], {
             cwd: repo,
-            env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output, MUTATE_IGNORE_PATHS: paths },
+            env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, GITHUB_OUTPUT: output, MUTATE_IGNORE_PATHS: paths },
             encoding: 'utf8',
         })
         return { status: out.status, stdout: out.stdout, stderr: out.stderr, output: readFileSync(output, 'utf8') }
