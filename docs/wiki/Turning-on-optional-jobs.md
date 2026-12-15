@@ -13,7 +13,7 @@ Several jobs are off until the caller passes `true` for the input of the same na
    | `floor-lint` | the command under the repository's supported floor PHP, `floor-lint-php` (`8.2`) | `floor-lint-command` (`php scripts/lint-floor.php`) |
    | `download-archive` | a check that the GitHub download holds only what the plugin runs | `download-archive-command` (`node scripts/check-download-archive.mjs`) |
    | `phpcs` | the WordPress security sniffs after a locked Composer install | `phpcs-command` (`composer test:phpcs`) |
-   | `guard` | a check that no tracked path looks like a secret or personal data | `guard-patterns` (extra patterns, none) |
+   | `guard` | a check that no tracked path looks like a secret or personal data | `guard-patterns` (extra patterns, none), `guard-exclude` (exact paths to skip, none) |
    | `dev-lint` | `php -l` on every PHP file under the development PHP | `dev-lint-exclude` (paths to skip, none) |
    | `changed-tests` | a pull request's changed test files against the base branch's source, reporting each file; on by default, so `changed-tests: false` turns it off | `changed-tests-paths` (`tests/Unit`) |
 
