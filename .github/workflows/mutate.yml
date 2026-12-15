@@ -66,7 +66,7 @@ on:
         type: string
         default: ''
       mutate-paths:
-        description: Space-separated paths the mutate job selects PHP files from, the paths `composer mutate` passes to --path. A pull request or a push mutates the changed files under them; a scheduled or manually dispatched run mutates every tracked PHP file under them, split across mutate-shards jobs (UAMS-Web/uams-ci-workflows#134).
+        description: Space-separated git pathspecs the mutate job selects PHP files from, the paths `composer mutate` passes to --path. A pull request or a push mutates the changed files under them; a scheduled or manually dispatched run mutates every tracked PHP file under them, split across mutate-shards jobs (UAMS-Web/uams-ci-workflows#134). Git reads them both ways, so `:(exclude)<path>` keeps a path out of every pass. A scheduled or manually dispatched run passes the files it lists as --path and so never applies the --ignore a caller's `composer mutate` script passes, because pest-plugin-mutate matches --ignore only against files it finds by walking a directory; exclude a path here instead (UAMS-Web/uams-ci-workflows#180).
         type: string
         default: src
       mutate-php-ini-values:
