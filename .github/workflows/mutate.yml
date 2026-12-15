@@ -175,13 +175,27 @@ jobs:
       # Fails, naming the file and line, on a bare marker, a tail that names no mutator,
       # prose after a mutator list, and (on a CRLF runtime) a trailing marker. Prints the
       # plugin revision its parsing model was measured against.
-      # The paths are left unquoted on purpose, so the shell splits them into one argument each; an empty
-      # input passes none, and the script then reads whichever of app, src and tests exist.
+      # The paths are left unquoted on purpose, so the shell splits them into one argument each. An empty
+      # mutate-ignore-paths reads whichever of app, src and tests exist and each existing entry of mutate-paths, so
+      # a caller whose mutate-paths names a root file has that file's markers read too (UAMS-Web/uams-ci-workflows#176).
+      # An entry that is a pathspec exclusion, or that names nothing in the checkout, is left out with a notice.
       - name: Check the annotations
         shell: bash
         env:
           MUTATE_IGNORE_PATHS: ${{ inputs.mutate-ignore-paths }}
-        run: php .claude/skills/pest-testing/scripts/check-mutate-ignore.php $MUTATE_IGNORE_PATHS
+          MUTATE_PATHS: ${{ inputs.mutate-paths }}
+        run: |
+          paths="$MUTATE_IGNORE_PATHS"
+          if [ -z "$paths" ]; then
+            for p in app src tests $MUTATE_PATHS; do
+              if [ -e "$p" ]; then
+                paths="$paths $p"
+              else
+                case "$p" in app|src|tests) ;; *) echo "::notice::mutate-paths names $p, which is not a path in the checkout, so the annotation check does not read it." ;; esac
+              fi
+            done
+          fi
+          php .claude/skills/pest-testing/scripts/check-mutate-ignore.php $paths
 
   # Measures how many mutants each `@pest-mutate-ignore` annotation removes (UAMS-Web/uams-ci-workflows#173). The
   # `mutate-ignore` job above reads the marker's text; this one runs the `pest-testing` skill's
