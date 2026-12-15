@@ -4,7 +4,7 @@ The `mutate` job mutates only what a change touches on a pull request or a push,
 
 | Caller's event | What is mutated | Timeout input (default) |
 | --- | --- | --- |
-| `pull_request`, `push` | the PHP files under `mutate-paths` that the change adds, changes or renames | `mutate-timeout-minutes` (`45`, clamped to `360`) |
+| `pull_request`, `push` | the PHP files under `mutate-paths` that the change adds, changes or renames, split across `mutate-shards` jobs when it is above 1 | `mutate-timeout-minutes` (`45`, clamped to `360`), for each job |
 | `schedule`, `workflow_dispatch` | every tracked PHP file under `mutate-paths`, whatever `mutate-shards` is | `mutate-full-timeout-minutes` (`180`) |
 | any other event, or a pushed commit with no parent | everything `composer mutate` covers | `mutate-timeout-minutes` |
 
@@ -28,7 +28,7 @@ A pull request or push that changes no PHP file under `mutate-paths`, or whose c
 
 2. **Give the full pass enough time.** Raise `mutate-full-timeout-minutes` when the full pass outgrows 180 minutes, and `mutate-timeout-minutes` when a single changed file is large enough to outgrow 45 (a file of about 3,800 mutants has).
 
-3. **Split a long full pass into shards.** `mutate-shards` splits a scheduled or dispatched run across that many jobs. Each shard mutates its own share of the PHP files under `mutate-paths`, balanced by file size, under `mutate-full-timeout-minutes`.
+3. **Split a long full pass, or a pull request that changes large files, into shards.** `mutate-shards` splits a scheduled or dispatched run across that many jobs, and a pull request or a push's changed files too. Each shard mutates its own share of the PHP files under `mutate-paths`, balanced by file size, under `mutate-full-timeout-minutes`.
 
    ```yaml
    with:
@@ -36,7 +36,7 @@ A pull request or push that changes no PHP file under `mutate-paths`, or whose c
      mutate-full-timeout-minutes: 120
    ```
 
-   The count is clamped to the number of files and to 100. A count of one, whether it is the default or the result of clamping because `mutate-paths` selects a single PHP file, still mutates only the PHP files under `mutate-paths`, which is how to confirm one file or one directory without a full pass (clamped plans fixed after v0.23.3, the default count after v0.26.0). A run whose `mutate-paths` hold no tracked PHP file fails in the planning step. A pull request or a push still runs one job whatever this says. Each shard's check is named `... (ubuntu-latest, shard <n> of <count>)`.
+   The count is clamped to the number of files and to 100. A count of one, whether it is the default or the result of clamping because `mutate-paths` selects a single PHP file, still mutates only the PHP files under `mutate-paths`, which is how to confirm one file or one directory without a full pass (clamped plans fixed after v0.23.3, the default count after v0.26.0). A run whose `mutate-paths` hold no tracked PHP file fails in the planning step. A pull request or a push splits the PHP files it changes the same way, across at most that many jobs and never more than it changes, each under `mutate-timeout-minutes` (added after v0.29.2). A pull request that changes fewer than two files, or `mutate-shards: 1`, runs one job as before. Each shard's check is named `... (ubuntu-latest, shard <n> of <count>)`.
 
 4. **Run mutation without it gating merges.** Where the score is not yet expected to pass, `mutate-advisory: true` runs the job, every shard of it, and keeps its result out of `Chain result` and out of the caller's call job. Each shard's check still reports its own status, so a failing shard shows as failed with its annotation, while its result reads `success` to `Chain result` and to a caller's aggregate job. A shard that runs out of time counts as failing, from v0.28.1. A required check on `checks / Chain result`, or on a caller job that needs the call, then stays green while the score is red. The other mutation jobs still gate: `mutate-plan`, `mutate-coverage`, and the two annotation checks, `mutate-ignore` and `mutate-ignore-breadth`.
 
