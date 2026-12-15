@@ -11,8 +11,9 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `pint` | Pint | Linux only | `php-checks` |
 | `rector` | Rector | Linux only | `php-checks` |
 | `phpstan` | PHPStan | Linux only | `php-checks` |
-| `mutation` | Mutation (calls `mutate.yml`; holds the four jobs below) | none of its own | `mutate` or `mutate-ignore` |
+| `mutation` | Mutation (calls `mutate.yml`; holds the five jobs below) | none of its own | `mutate` or `mutate-ignore` |
 | `mutate-ignore` | Mutation annotations (none inert) | all three | `mutate` or `mutate-ignore` |
+| `mutate-ignore-breadth` | Mutation annotations (breadth) | Linux only | `mutate` |
 | `mutate-plan` | Plan the mutation shards | Linux only | `mutate` |
 | `mutate-coverage` | Coverage report for the mutation shards | `ubuntu-latest` only | `mutate` |
 | `mutate` | Mutation score (changed files or full pass, with PCOV) | `ubuntu-latest` only, whatever the inputs | `mutate` |
@@ -29,7 +30,13 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `changed-tests` | Changed tests against base | Linux only | `changed-tests` |
 | `result` | Chain result | `ubuntu-latest` | always runs (`if: always()`) |
 
-A check name is followed by its runner, `(<operating system>)`, and a mutation shard adds `, shard <n> of <count>`. Called from a caller's `checks` job, each reports as `checks / <check name> (<operating system>)`. The four mutation jobs sit inside the `mutation` call job, which `ci.yml` runs after `rector` and `phpstan`, so their checks read `checks / Mutation / <check name> (<operating system>)`. Since v0.22.0 `mutate-ignore` and `mutate-plan` wait for `rector` and `phpstan` as well, where before only `mutate` and `mutate-coverage` did.
+A check name is followed by its runner, `(<operating system>)`, and a mutation shard adds `, shard <n> of <count>`. Called from a caller's `checks` job, each reports as `checks / <check name> (<operating system>)`. The five mutation jobs sit inside the `mutation` call job, which `ci.yml` runs after `rector` and `phpstan`, so their checks read `checks / Mutation / <check name> (<operating system>)`. Since v0.22.0 `mutate-ignore` and `mutate-plan` wait for `rector` and `phpstan` as well, where before only `mutate` and `mutate-coverage` did.
+
+## Annotation breadth
+
+Two jobs check the `@pest-mutate-ignore` annotations. `mutate-ignore` reads each marker's text and fails on one that cannot apply. `mutate-ignore-breadth` runs the `pest-testing` skill's `check-mutate-ignore-breadth.php`, which counts the mutants each annotation removes with the installed mutation plugin, and fails on an annotation that removes no mutant, one that removes more than one mutant of a mutator it names, a bare marker that removes any, or a mention of the marker outside an annotation that removes any. It also fails when it cannot measure: the plugin is not installed, one of its controls fails, a file holding the marker does not parse, or there is no PHP file under the paths. A finding listed in the caller's `tests/mutate-ignore-breadth.baseline.json` passes, and a baseline entry that no longer occurs fails, so the baseline can only shrink.
+
+`mutate-ignore-breadth` runs whenever `mutate` does and needs no other input. It is Linux only, so it runs on `ubuntu-latest` unless `all-platform-jobs` or `windows-jobs` names it. It scans the paths in `mutate-ignore-paths`, or, when that is empty, whichever of `app`, `src`, `includes` and `tests` exist. A caller without the script gets a passing job with a notice saying so, and the job installs nothing (its PHP pin step still prints the version it would have installed). Its timeout is `mutate-ignore-breadth-timeout-minutes` (default `60`), because the check takes more than 15 minutes on a large repository. Added after v0.29.1.
 
 ## Chain result
 
