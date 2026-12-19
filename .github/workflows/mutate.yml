@@ -1003,7 +1003,7 @@ jobs:
 
           $xml = new DOMDocument;
           if (! $xml->load($source)) {
-              exit(1);
+              exit(4);
           }
           $held = ['directory' => [], 'file' => [], 'exclude' => []];
           foreach (array_keys($held) as $tag) {
@@ -1070,6 +1070,10 @@ jobs:
             echo "The tests to run cannot all be named, so $own."
             exit 0
           fi
+          if [ "$status" -eq 4 ] && [ "$REPORT_UNCOVERED" = "true" ]; then
+            echo "::error::$source could not be read as XML, so no test can be chosen."
+            exit 1
+          fi
           if [ "$status" -ne 0 ]; then
             stop "The base report could not be read"
             echo "::warning::The base report could not be read, so $own."
@@ -1091,7 +1095,17 @@ jobs:
           left=$(( JOB_MINUTES - ( started - $(cat "$RUNNER_TEMP/job-start.txt") ) / 60 - 5 ))
           if [ "$left" -lt 1 ]; then left=1; fi
           # A subset can fail where the whole suite passes, such as on a helper a file left out declares
-          if ! timeout "${left}m" bash -c "$COMMAND \"\$@\"" mutate-coverage "--configuration=$config"; then
+          ran=0
+          timeout "${left}m" bash -c "$COMMAND \"\$@\"" mutate-coverage "--configuration=$config" || ran=$?
+          if [ "$ran" -ne 0 ]; then
+            # 126 and 127 are a command that cannot start, which no file left out would explain
+            if [ "$REPORT_UNCOVERED" = "true" ] && { [ "$ran" -eq 126 ] || [ "$ran" -eq 127 ]; }; then
+              echo "::error::mutate-changed-coverage-command could not be run (exit $ran). Check the command."
+              exit 1
+            fi
+            if [ "$ran" -eq 124 ]; then
+              stop "mutate-changed-coverage-command ran out of time on the chosen tests"
+            fi
             stop "mutate-changed-coverage-command failed on the chosen tests"
             echo "::warning::mutate-changed-coverage-command failed on the chosen tests, so $own."
             exit 0

@@ -374,3 +374,17 @@ test('the report-uncovered input is off by default', () => {
         assert.match(text, /\n {6}mutate-changed-report-uncovered:\n {8}description: .*\n {8}type: boolean\n {8}default: false\n/, file)
     }
 })
+
+test('with the input on, a command that cannot start or a configuration that is not XML fails the job', () => {
+    const missing = { change: editAlpha, paths: 'app/Alpha.php', command: 'no-such-command-here' }
+    const on = run({ ...missing, uncovered: true })
+    assert.equal(on.status, 1, on.out)
+    assert.match(on.out, /could not be run \(exit 127\)/)
+    assert.equal(run(missing).status, 0, 'off keeps the fallback')
+
+    const broken = { change: (dir) => put(dir, { 'app/Alpha.php': '<?php // 2\n', 'phpunit.xml': '<phpunit' }), paths: 'app/Alpha.php' }
+    const bad = run({ ...broken, uncovered: true })
+    assert.equal(bad.status, 1, bad.out)
+    assert.match(bad.out, /could not be read as XML/)
+    assert.equal(run(broken).status, 0, 'off keeps the fallback')
+})
