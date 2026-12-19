@@ -1,0 +1,28 @@
+name: Host-app tests
+description: >-
+  Start UAMS-Web/uams-statamic's package host tests for a pull request and wait for them, or cancel the run started
+  earlier in the job. `.github/workflows/host-tests.yml` calls it.
+
+inputs:
+  mode:
+    description: "`run` or `cancel`."
+    required: true
+  app-id:
+    description: The GitHub App's ID.
+    required: false
+  app-private-key:
+    description: The GitHub App's private key.
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - name: Host-app tests (${{ inputs.mode }})
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        APP_ID: ${{ inputs.app-id }}
+        APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
+        GH_TOKEN: ${{ github.token }}
+        STATE_FILE: ${{ runner.temp }}/host-tests-state.json
+      run: node "$GITHUB_ACTION_PATH/host-tests.mjs" "$MODE"

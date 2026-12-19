@@ -13,6 +13,7 @@
 - [Checking runner legs](Checking-runner-legs.md)
 - [Checking pull-request bodies](Checking-pull-request-bodies.md)
 - [Running CodeQL with excluded paths](Running-CodeQL-with-excluded-paths.md)
+- [Running host-app tests](Running-host-app-tests.md)
 
 **Troubleshooting**
 
