@@ -139,7 +139,7 @@ test('a leg that wrote no log does not fail the step', () => {
 test('every mutate leg uploads its log, passing or failing, under a name carrying its number', () => {
     const m = ciText.match(/^ {6}- name: Keep the mutation log\n((?: {8}.*\n| {10}.*\n)+)/m)
     assert.ok(m, 'the `Keep the mutation log` step is in the workflow')
-    assert.match(m[1], /^ {8}if: always\(\) && steps\.select\.outputs\.mode != 'none'$/m)
+    assert.match(m[1], /^ {8}if: always\(\) && steps\.select\.outputs\.mode != 'none' && steps\.changed\.outputs\.none-left != 'true'$/m)
     assert.match(m[1], /^ {8}uses: actions\/upload-artifact@v7$/m)
     assert.match(m[1], /^ {10}name: mutate-log-\$\{\{ matrix\.shard\.n \}\}$/m)
     assert.match(m[1], /^ {10}path: mutate\.log$/m)

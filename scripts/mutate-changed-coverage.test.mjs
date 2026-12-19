@@ -76,7 +76,7 @@ const ids = ['P\\Tests\\Feature\\AlphaTest::__pest_evaluable_it_works', 'P\\Test
 // Keys are relative to `basePath`, here the repository's `app` folder
 const coverage = { 'Alpha.php': [[0], [2]], 'Beta.php': [[1]] }
 
-function run({ change, paths, cached = report(coverage, ids), command = 'bash ../record.sh', used = 0, job = 45, fresh = report({ 'Alpha.php': [[0]], 'Beta.php': [[1]], 'Delta.php': [[0]], 'New.php': [[0]] }, ids) }) {
+function run({ uncovered = false, change, paths, cached = report(coverage, ids), command = 'bash ../record.sh', used = 0, job = 45, fresh = report({ 'Alpha.php': [[0]], 'Beta.php': [[1]], 'Delta.php': [[0]], 'New.php': [[0]] }, ids) }) {
     const root = mkdtempSync(join(tmpdir(), 'mutate-changed-'))
     try {
         const dir = join(root, 'repo')
@@ -97,6 +97,8 @@ function run({ change, paths, cached = report(coverage, ids), command = 'bash ..
         writeFileSync(join(root, 'record.sh'), 'printf \'%s\\n\' "$@" > ../args.txt\ncp .mutate-changed-phpunit.xml ../config.xml\ncp ../fresh.php "$MUTATE_COVERAGE_OUT"\n')
         writeFileSync(join(root, 'fresh.php'), fresh)
         writeFileSync(join(temp, 'env'), '')
+        writeFileSync(join(temp, 'output'), '')
+        writeFileSync(join(temp, 'summary'), '')
         // From a file: Windows argument passing halves the backslashes of a script given with -c
         writeFileSync(join(root, 'step.sh'), script())
         const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '../step.sh'], {
@@ -108,6 +110,11 @@ function run({ change, paths, cached = report(coverage, ids), command = 'bash ..
                 REPORT: join(temp, 'report.php').replaceAll('\\', '/'),
                 MATCHED: cached === null ? '' : `mutate-coverage-report-${'a'.repeat(40)}-12`,
                 PATHS: paths,
+                REPORT_UNCOVERED: String(uncovered),
+                SHARD_ID: '0',
+                SHARD_OF: '1',
+                GITHUB_OUTPUT: join(temp, 'output').replaceAll('\\', '/'),
+                GITHUB_STEP_SUMMARY: join(temp, 'summary').replaceAll('\\', '/'),
                 JOB_MINUTES: String(job),
                 RUNNER_TEMP: temp.replaceAll('\\', '/'),
                 GITHUB_ENV: join(temp, 'env').replaceAll('\\', '/'),
@@ -125,6 +132,8 @@ function run({ change, paths, cached = report(coverage, ids), command = 'bash ..
             args: xml === null ? null : readFileSync(join(root, 'args.txt'), 'utf8').trim(),
             left: existsSync(join(dir, '.mutate-changed-phpunit.xml')),
             env: readFileSync(join(temp, 'env'), 'utf8'),
+            output: readFileSync(join(temp, 'output'), 'utf8'),
+            summary: readFileSync(join(temp, 'summary'), 'utf8'),
         }
     } finally {
         rmSync(root, { recursive: true, force: true })
@@ -287,4 +296,95 @@ test('the input is empty by default and gates every step that uses the base repo
 test('the step reads the same timeout the job carries', () => {
     const timeout = /^ {4}timeout-minutes: (.+)$/m.exec(mutateJob)?.[1]
     assert.ok(stepLines(stepName).includes(`          JOB_MINUTES: ${timeout}`))
+})
+
+const gone = report({ 'Alpha.php': [[0, 3]] }, ids)
+const both = (dir) => put(dir, { 'app/Alpha.php': '<?php // 2\n', 'app/Beta.php': '<?php // 2\n' })
+// Each case in which the step leaves the whole suite to run, with the input off, and the reason given with it on
+const fallbacks = [
+    ['no base report', { cached: null }, /No coverage report of a full pass was restored/],
+    ['an unreadable base report', { cached: '<?php return 1;' }, /The base report could not be read/],
+    ['a test class with no file', { cached: gone }, /names a test class with no file/],
+    ['no test for the changed file', { cached: report({}, []) }, /No test file ran a changed file/],
+    ['failing chosen tests', { command: 'false &&' }, /failed on the chosen tests/],
+    ['an unreadable new report', { fresh: '<?php return 1;' }, /new coverage report could not be read/],
+    ['no PHPUnit configuration', { change: (dir, git) => (editAlpha(dir), git('rm', '-q', 'phpunit.xml')) }, /no phpunit\.xml/],
+]
+
+for (const [name, options, why] of fallbacks) {
+    test(`with ${name}, the input on leaves the file out and says why, and off runs the whole suite`, () => {
+        const on = run({ change: editAlpha, paths: 'app/Alpha.php', ...options, uncovered: true })
+        assert.equal(on.status, 0, on.out)
+        assert.equal(on.output, 'none-left=true\n')
+        assert.equal(on.env, '')
+        assert.doesNotMatch(on.out, /runs its own initial suite|so this run runs/)
+        assert.match(on.out, why)
+        assert.match(on.out, /^::warning title=Changed files not mutated::.*app\/Alpha\.php$/m)
+        assert.match(on.summary, why)
+        assert.match(on.summary, /^- `app\/Alpha\.php`$/m)
+
+        const off = run({ change: editAlpha, paths: 'app/Alpha.php', ...options })
+        assert.equal(off.status, 0, off.out)
+        assert.match(off.out, /runs its own initial suite/)
+        assert.equal(off.output, '')
+        assert.equal(off.summary, '')
+    })
+}
+
+test('with the input on, the covered file of two is mutated and the other is reported', () => {
+    const options = { change: both, paths: 'app/Alpha.php,app/Beta.php', fresh: report({ 'Alpha.php': [[0]], 'Beta.php': [[]] }, ids) }
+    const on = run({ ...options, uncovered: true })
+    assert.equal(on.status, 0, on.out)
+    assert.equal(on.output, 'paths=app/Alpha.php\n')
+    assert.match(on.env, /PEST_MUTATE_COVERAGE_REPORT=/)
+    assert.match(on.summary, /^- `app\/Beta\.php`$/m)
+    assert.doesNotMatch(on.summary, /Alpha/)
+
+    const off = run(options)
+    assert.equal(off.output, '')
+    assert.equal(off.env, '')
+    assert.match(off.out, /reach no line of these changed files/)
+})
+
+test('with the input on and no changed file reached, none is left to mutate', () => {
+    const r = run({ change: both, paths: 'app/Alpha.php,app/Beta.php', fresh: report({}, ids), uncovered: true })
+    assert.equal(r.status, 0, r.out)
+    assert.equal(r.output, 'none-left=true\n')
+    assert.equal(r.env, '')
+})
+
+test('a command that writes no report still fails with the input on', () => {
+    assert.equal(run({ change: editAlpha, paths: 'app/Alpha.php', command: 'true', uncovered: true }).status, 1)
+})
+
+test('no step mutates or scores when none is left, and each takes the files that are', () => {
+    const at = lines.indexOf('      - name: Check a mutant child can launch')
+    const after = lines.slice(at).join('\n')
+    const gates = after.match(/^ {8}if: .*steps\.select\.outputs\.mode != 'none'.*$/gm)
+    assert.ok(gates.length >= 7, `read ${gates.length} gates`)
+    for (const gate of gates) assert.match(gate, /&& steps\.changed\.outputs\.none-left != 'true'$/)
+    const paths = after.match(/^ {10}[A-Z_]*PATHS: .*$/gm)
+    assert.ok(paths.length >= 4, `read ${paths.length} path lists`)
+    for (const line of paths) assert.match(line, /\$\{\{ steps\.changed\.outputs\.paths \|\| steps\.select\.outputs\.paths \}\}$/)
+})
+
+test('the report-uncovered input is off by default', () => {
+    for (const file of ['mutate.yml', 'ci.yml']) {
+        const text = readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n')
+        assert.match(text, /\n {6}mutate-changed-report-uncovered:\n {8}description: .*\n {8}type: boolean\n {8}default: false\n/, file)
+    }
+})
+
+test('with the input on, a command that cannot start or a configuration that is not XML fails the job', () => {
+    const missing = { change: editAlpha, paths: 'app/Alpha.php', command: 'no-such-command-here' }
+    const on = run({ ...missing, uncovered: true })
+    assert.equal(on.status, 1, on.out)
+    assert.match(on.out, /could not be run \(exit 127\)/)
+    assert.equal(run(missing).status, 0, 'off keeps the fallback')
+
+    const broken = { change: (dir) => put(dir, { 'app/Alpha.php': '<?php // 2\n', 'phpunit.xml': '<phpunit' }), paths: 'app/Alpha.php' }
+    const bad = run({ ...broken, uncovered: true })
+    assert.equal(bad.status, 1, bad.out)
+    assert.match(bad.out, /could not be read as XML/)
+    assert.equal(run(broken).status, 0, 'off keeps the fallback')
 })
