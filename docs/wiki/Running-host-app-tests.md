@@ -1,6 +1,6 @@
 `host-tests.yml` runs a `uams-web/*` package's host-app tests for a pull request. The package's `tests/Feature` files run only inside [`UAMS-Web/uams-statamic`](https://github.com/UAMS-Web/uams-statamic), so the job starts that repository's **Package host tests** workflow on its `main` for the pull request's head commit, waits for it, passes or fails with it, and links the run in the job summary.
 
-It is in releases after v0.30.1.
+It is in `v0.31.0` and later.
 
 ## Before adding the caller
 
