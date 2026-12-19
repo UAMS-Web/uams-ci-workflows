@@ -42,6 +42,13 @@ async function drive(mode, o = {}) {
     const fetch = async (url, { method, body }) => {
         const path = url.replace('https://api.github.com', '')
         calls.push({ method, path, body: body && JSON.parse(body) })
+        const fault = o.faults?.find((f) => f.times > 0 && path.includes(f.path))
+        if (fault) {
+            fault.times--
+            if (fault.kind === 'reset') throw new Error('socket hang up')
+            if (fault.kind === 'body') return { ok: true, status: 200, text: async () => Promise.reject(new Error('terminated')) }
+            return json({ message: 'Bad gateway' }, 502)
+        }
         if (path.includes('/pulls/7/files')) return json(o.files ?? [{ filename: 'src/A.php' }])
         if (path.includes('/contents/composer.json')) {
             const head = path.endsWith(SHA)
@@ -172,6 +179,24 @@ test('a wait past an hour mints a second token, so the token that expired is not
     const minted = r.calls.filter((c) => c.path.endsWith('/access_tokens'))
     assert.equal(minted.length, 2)
     assert.deepEqual(minted[0].body, { repositories: ['uams-statamic'], permissions: { actions: 'write' } })
+})
+
+for (const [name, fault] of [
+    ['a 502 on the token request', { path: '/access_tokens', kind: 502, times: 2 }],
+    ['a reset on the token request', { path: '/access_tokens', kind: 'reset', times: 1 }],
+    ['a body cut off while polling', { path: '/actions/runs/2', kind: 'body', times: 1 }],
+]) {
+    test(`${name} is retried, so the run is not cancelled for it`, async () => {
+        const r = await drive(run, { faults: [fault] })
+        assert.equal(r.code, 0)
+        assert.equal(fault.times, 0)
+    })
+}
+
+test('a failed dispatch is not repeated', async () => {
+    const faults = [{ path: '/dispatches', kind: 502, times: 5 }]
+    await assert.rejects(drive(run, { faults }), /dispatches answered 502/)
+    assert.equal(faults[0].times, 4)
 })
 
 test('the App token is a JWT signed with the key', () => {

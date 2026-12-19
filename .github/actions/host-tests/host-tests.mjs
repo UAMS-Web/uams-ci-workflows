@@ -59,11 +59,12 @@ class HttpError extends Error {
 
 function client(env, { fetch, sleep, now }) {
     const api = env.GITHUB_API_URL || 'https://api.github.com'
-    const request = async (token, method, path, body) => {
-        // Only a read is repeated: a repeated dispatch would start a second run.
-        const attempts = method === 'GET' ? 5 : 1
+    const request = async (token, method, path, body, repeatable = method === 'GET') => {
+        // A dispatch is never repeated: a second one would start a second run.
+        const attempts = repeatable ? 5 : 1
         for (let attempt = 1; ; attempt++) {
             let response
+            let text
             try {
                 response = await fetch(`${api}${path}`, {
                     method,
@@ -75,6 +76,7 @@ function client(env, { fetch, sleep, now }) {
                     },
                     body: body === undefined ? undefined : JSON.stringify(body),
                 })
+                text = await response.text()
             } catch (error) {
                 if (attempt < attempts) {
                     await sleep(FIND_INTERVAL * attempt)
@@ -82,15 +84,12 @@ function client(env, { fetch, sleep, now }) {
                 }
                 throw new Error(`${method} ${path} failed: ${error.message}`)
             }
-            if (response.ok) {
-                const text = await response.text()
-                return text === '' ? null : JSON.parse(text)
-            }
+            if (response.ok) return text === '' ? null : JSON.parse(text)
             if (attempt < attempts && (response.status >= 500 || response.status === 429)) {
                 await sleep(FIND_INTERVAL * attempt)
                 continue
             }
-            throw new HttpError(method, path, response.status, (await response.text()).slice(0, 300))
+            throw new HttpError(method, path, response.status, text.slice(0, 300))
         }
     }
 
@@ -109,7 +108,7 @@ function client(env, { fetch, sleep, now }) {
         const minted = await request(jwt, 'POST', `/app/installations/${installation}/access_tokens`, {
             repositories: [SITE.split('/')[1]],
             permissions: { actions: 'write' },
-        })
+        }, true)
         token = minted.token
         mintedAt = now()
         console.log(`::add-mask::${token}`)
