@@ -1,0 +1,73 @@
+name: Host-app tests
+
+# Runs a `uams-web/*` package's host-app tests for a pull request (UAMS-Web/uams-ci-workflows#197). Those files extend
+# UAMS-Web/uams-statamic's `Tests\TestCase`, so they run only there. The job starts that repository's
+# `package-host-tests.yml` on `main` for the pull request's head commit, waits for it and passes or fails with it.
+#
+# A caller:
+#
+#   on:
+#     pull_request:
+#       types: [opened, synchronize, reopened, ready_for_review]
+#   jobs:
+#     host-tests:
+#       uses: UAMS-Web/uams-ci-workflows/.github/workflows/host-tests.yml@<tag>
+#       permissions:
+#         contents: read
+#         pull-requests: read
+#       with:
+#         app-id: ${{ vars.HOST_TESTS_APP_ID }}
+#       secrets:
+#         app-private-key: ${{ secrets.HOST_TESTS_APP_PRIVATE_KEY }}
+#
+# The App is installed on UAMS-Web/uams-statamic alone, with Actions read and write.
+#
+# No run starts for a fork, a draft, or a pull request whose every changed file is documentation or tooling; the job
+# then passes and its summary says why. The job's own steps make that decision, so a skipped run still reports a check.
+# A newer push cancels the waiting job through the `concurrency` group below, and the job's last step then cancels the
+# run it started. `scripts/host-tests.test.mjs` covers the script and this file.
+
+on:
+  workflow_call:
+    inputs:
+      app-id:
+        description: The ID of the GitHub App installed on UAMS-Web/uams-statamic.
+        type: string
+        required: false
+        default: ''
+    secrets:
+      app-private-key:
+        description: That App's private key.
+        required: false
+
+# Nothing at the workflow level; the one job states the scopes it needs, within what the caller grants.
+permissions: {}
+
+jobs:
+  host-tests:
+    name: Host-app tests
+    if: vars.RUN_REMOTE_CI != 'false'
+    runs-on: ubuntu-latest
+    # The site's shards may run for 180 minutes, after a queue.
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: host-app-tests-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Start the host-app tests and wait for them
+        uses: $/.github/actions/host-tests
+        with:
+          mode: run
+          app-id: ${{ inputs.app-id }}
+          app-private-key: ${{ secrets.app-private-key }}
+
+      - name: Cancel the run this job started
+        if: cancelled() || failure()
+        uses: $/.github/actions/host-tests
+        with:
+          mode: cancel
+          app-id: ${{ inputs.app-id }}
+          app-private-key: ${{ secrets.app-private-key }}
