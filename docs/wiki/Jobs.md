@@ -28,6 +28,8 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `guard` | Guard against tracked secrets or personal data | Linux only | `guard` |
 | `dev-lint` | PHP lint (development PHP) | Linux only | `dev-lint` |
 | `changed-tests` | Changed tests against base | Linux only | `changed-tests` |
+| `integration` | Integration | Linux only | `integration` |
+| `integration-floor` | Integration floor | Linux only | `integration` |
 | `result` | Chain result | `ubuntu-latest` | always runs (`if: always()`) |
 
 A check name is followed by its runner, `(<operating system>)`, and a mutation shard adds `, shard <n> of <count>`. Called from a caller's `checks` job, each reports as `checks / <check name> (<operating system>)`. The five mutation jobs sit inside the `mutation` call job, which `ci.yml` runs after `rector` and `phpstan`, so their checks read `checks / Mutation / <check name> (<operating system>)`. Since v0.22.0 `mutate-ignore` and `mutate-plan` wait for `rector` and `phpstan` as well, where before only `mutate` and `mutate-coverage` did.
@@ -65,7 +67,7 @@ The composite action [`.github/actions/wordpress-integration`](https://github.co
 - the Composer setup under `tests/Integration`;
 - `WP_TESTS_ABSPATH`, `WP_TESTS_DB_HOST`, `WP_TESTS_DB_NAME`, `WP_TESTS_DB_USER` and `WP_TESTS_DB_PASSWORD`, with `WP_MULTISITE` when the install shape is named and any variable the caller adds.
 
-The `mutate` job uses it when `mutate-wordpress` is `true`. A caller's own integration job can use it too, after its checkout and its PHP and Composer setup, pinned to the tag the call is pinned to:
+The `mutate` job uses it when `mutate-wordpress` is `true`, and the `integration` and `integration-floor` jobs use it when `integration` is `true`. A caller's own integration job can use it too, after its checkout and its PHP and Composer setup, pinned to the tag the call is pinned to:
 
 ```yaml
       - uses: UAMS-Web/uams-ci-workflows/.github/actions/wordpress-integration@<tag>

@@ -39,7 +39,16 @@ Several jobs are off until the caller passes `true` for the input of the same na
      pest-command: composer test:unit
    ```
 
-   A plugin that does not receive the `pest-testing` skill also passes `global-test-symbols: false`. Its WordPress integration matrix stays a plain job in the caller, listed in the `needs:` of its `CI` job; that job can use the [`wordpress-integration` action](Jobs.md#wordpress-integration-environment). A plugin whose mutation pass boots WordPress passes `mutate-wordpress: true` ([Running the full mutation pass](Running-the-full-mutation-pass.md)).
+   A plugin that does not receive the `pest-testing` skill also passes `global-test-symbols: false`. An Integration suite that runs at the current versions and at the supported floor needs no job of its own: see step 4. Any other integration matrix, such as single and multisite, stays a plain job in the caller, listed in the `needs:` of its `CI` job; that job can use the [`wordpress-integration` action](Jobs.md#wordpress-integration-environment). A plugin whose mutation pass boots WordPress passes `mutate-wordpress: true` ([Running the full mutation pass](Running-the-full-mutation-pass.md)).
+
+4. **To run a plugin's Integration suite at the floor and the current versions,** pass `integration: true` and the floor. The `integration` job runs `composer test:integration` after the repository's setup action, from `tests/Integration`. The `integration-floor` job installs the floor PHP and no root dependencies, sets up from `tests/IntegrationFloor`, runs `composer test:integration:floor`, and fails when the PHP or WordPress under test is not the floor. Both jobs are Linux only, and `Chain result` needs them. Added after v0.32.0.
+
+   ```yaml
+   with:
+     integration: true
+     integration-floor-php: '8.2'
+     integration-floor-wordpress: '6.8'
+   ```
 
 **Note:** `guard-patterns` adds to the built-in patterns (`wp-config.php`, `.sql`, `.csv`, `.tsv`, `.xlsx`, `.env`, `.pem`, `.key`) and never replaces them. A tracked `.env.example` is the one name the built-in `.env` pattern lets through. `dev-lint` always skips `vendor` and `node_modules`.
 

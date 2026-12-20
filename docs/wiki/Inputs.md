@@ -76,7 +76,7 @@ See [Running the full mutation pass](Running-the-full-mutation-pass.md).
 | --- | --- | --- | --- |
 | `encoding-guard` | boolean | `false` | Run the `encoding-guard` job. |
 | `encoding-guard-command` | string | empty | The command it runs after a locked Composer install. |
-| `php-checks` | boolean | `true` | Run `composer-validate`, `pint`, `rector` and `phpstan`, and set up PHP in `vite-build`. Pass `false` in a repository with no PHP, with `pest`, `mutate` and `changed-tests` also `false`. See [Calling the CI chain](Calling-the-CI-chain.md#a-repository-with-no-php). Added after v0.28.2. |
+| `php-checks` | boolean | `true` | Run `composer-validate`, `pint`, `rector` and `phpstan`, and set up PHP in `vite-build`. Pass `false` in a repository with no PHP, with `pest`, `mutate`, `changed-tests` and `integration` also `false`. See [Calling the CI chain](Calling-the-CI-chain.md#a-repository-with-no-php). Added after v0.28.2. |
 | `vitest` | boolean | `false` | Run the `vitest` job. |
 | `vitest-command` | string | `npm run test:js` | The command it runs after `npm ci`. |
 | `vite-build` | boolean | `false` | Run the `vite-build` job. |
@@ -98,6 +98,9 @@ See [Running the full mutation pass](Running-the-full-mutation-pass.md).
 | `dev-lint-exclude` | string | empty | Paths `dev-lint` skips, relative to the repository root, with no spaces inside a path. `vendor` and `node_modules` are always skipped. |
 | `changed-tests` | boolean | `true` | Run the `changed-tests` job, which runs a pull request's changed test files against the base branch's source and reports each file. It reports and never gates, so only a comparison that could not run fails it. On a push, a schedule or a manual dispatch there is no base to compare, so the job passes without checking out or installing anything (added after v0.29.1; earlier tags install dependencies first). On by default; pass `false` to turn it off, as a suite whose unit tests need a database or host application must. Needs the `pest-testing` skill's `changed-tests-against-base.mjs`. |
 | `changed-tests-paths` | string | `tests/Unit` | The test directories `changed-tests` compares, space-separated and relative to the repository root, with no spaces inside a path. Name only directories whose tests run without a host application, such as `tests/Unit tests/Integration`. |
+| `integration` | boolean | `false` | Run the `integration` and `integration-floor` jobs, which run the caller's Integration suite at the current versions and at the supported floor. The caller carries `tests/Integration` and `tests/IntegrationFloor`, each with a `composer.json` and `composer.lock` that names `wp-phpunit/wp-phpunit`, and the Composer scripts `test:integration` and `test:integration:floor`. Added after v0.32.0. |
+| `integration-floor-php` | string | empty | With `integration`, the PHP `major.minor` the floor job installs and requires, such as `8.2`. Required when `integration` is `true`. |
+| `integration-floor-wordpress` | string | empty | With `integration`, the WordPress `major.minor` the floor job requires, such as `6.8`; the version downloaded is the one `tests/IntegrationFloor/composer.lock` names. Required when `integration` is `true`. |
 
 See [Turning on optional jobs](Turning-on-optional-jobs.md).
 
