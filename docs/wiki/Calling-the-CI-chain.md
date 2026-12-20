@@ -77,7 +77,7 @@ jobs:
       vite-build: true
 ```
 
-`php-checks: false` skips `composer-validate`, `pint`, `rector` and `phpstan`, so the repository needs no `composer.json` and no `.github/actions/setup`. `pest`, `mutate` and `changed-tests` default to on and need those jobs, so each is passed `false`: a job left on is skipped and fails the chain, which says so. `vitest` and `vite-build` run `npm ci` and their commands, `npm run test:js` and `npm run build` unless `vitest-command` and `vite-build-command` say otherwise. `synced-files`, `no-emoji` and `aggregate-needs` run as in any caller, so the repository carries the synced skills `synced-files` and `no-emoji` read. `aggregate-needs` reads a script from the `code-quality` skill: with `php-checks: false` and the script absent it passes with a notice (added after v0.29.0).
+`php-checks: false` skips `composer-validate`, `pint`, `rector` and `phpstan`, so the repository needs no `composer.json` and no `.github/actions/setup`. `pest`, `mutate` and `changed-tests` default to on and need those jobs, so each is passed `false`: a job left on is skipped and fails the chain, which says so. `integration` needs them too and is off by default. `vitest` and `vite-build` run `npm ci` and their commands, `npm run test:js` and `npm run build` unless `vitest-command` and `vite-build-command` say otherwise. `synced-files`, `no-emoji` and `aggregate-needs` run as in any caller, so the repository carries the synced skills `synced-files` and `no-emoji` read. `aggregate-needs` reads a script from the `code-quality` skill: with `php-checks: false` and the script absent it passes with a notice (added after v0.29.0).
 
 
 
