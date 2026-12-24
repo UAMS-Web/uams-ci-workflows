@@ -21,6 +21,7 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `encoding-guard` | Encoding guard | Linux only | `encoding-guard` |
 | `vitest` | JS unit tests | all three | `vitest` |
 | `vite-build` | Vite build | Linux only | `vite-build` |
+| `browser-tests` | Browser tests | Linux only | `browser-tests` |
 | `mutation-smoke` | Mutation tooling smoke | all three | `mutation-smoke` |
 | `floor-lint` | Floor lint (PHP `floor-lint-php`) | Linux only | `floor-lint` |
 | `download-archive` | Download archive | Linux only | `download-archive` |

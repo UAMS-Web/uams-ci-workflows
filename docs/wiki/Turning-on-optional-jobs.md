@@ -9,6 +9,7 @@ Several jobs are off until the caller passes `true` for the input of the same na
    | `encoding-guard` | the command after a locked Composer install | `encoding-guard-command` (none) |
    | `vitest` | the command after `npm ci` | `vitest-command` (`npm run test:js`) |
    | `vite-build` | the command after a locked Composer install and `npm ci` | `vite-build-command` (`npm run build`) |
+   | `browser-tests` | the command after Chromium is installed for Playwright, on Linux | `browser-tests-command` (`npm run test:browser`) |
    | `mutation-smoke` | the command with PCOV loaded | `mutation-smoke-command` (none) |
    | `floor-lint` | the command under the repository's supported floor PHP, `floor-lint-php` (`8.2`) | `floor-lint-command` (`php scripts/lint-floor.php`) |
    | `download-archive` | a check that the GitHub download holds only what the plugin runs | `download-archive-command` (`node scripts/check-download-archive.mjs`) |

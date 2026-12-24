@@ -89,6 +89,8 @@ See [Running the full mutation pass](Running-the-full-mutation-pass.md).
 | `vitest-command` | string | `npm run test:js` | The command it runs after `npm ci`. |
 | `vite-build` | boolean | `false` | Run the `vite-build` job. |
 | `vite-build-command` | string | `npm run build` | The command it runs after a locked Composer install and `npm ci`. |
+| `browser-tests` | boolean | `false` | Run the `browser-tests` job: after `pint`, it installs Chromium for Playwright and runs `browser-tests-command`. Linux only. Off by default, so a caller that leaves it unset sees the job skipped and the chain unchanged. A failing command turns `Chain result` red only for a caller that set it. Added after v0.34.0. |
+| `browser-tests-command` | string | `npm run test:browser` | The command it runs after a locked Composer install, `npm ci` and `npx playwright install --with-deps chromium`. It starts whatever server its tests need, such as through Playwright's `webServer` setting; the job starts none. Browsers are cached by `package-lock.json`. Added after v0.34.0. |
 | `mutation-smoke` | boolean | `false` | Run the `mutation-smoke` job. |
 | `mutation-smoke-command` | string | empty | The command it runs with PCOV loaded, after a locked Composer install. |
 | `npm-version` | string | empty | An npm version range installed globally before `npm ci` in the Node jobs. Empty keeps the npm that Node ships. |
