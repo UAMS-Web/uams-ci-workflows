@@ -23,6 +23,7 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `vite-build` | Vite build | Linux only | `vite-build` |
 | `browser-tests` | Browser tests | Linux only | `browser-tests` |
 | `compatibility-highest` | Compatibility highest statamic/cms | Linux only | `compatibility-highest` |
+| `js-mutation` | JavaScript mutation | Linux only | `js-mutation` |
 | `mutation-smoke` | Mutation tooling smoke | all three | `mutation-smoke` |
 | `floor-lint` | Floor lint (PHP `floor-lint-php`) | Linux only | `floor-lint` |
 | `download-archive` | Download archive | Linux only | `download-archive` |

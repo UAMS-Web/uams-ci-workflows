@@ -11,6 +11,7 @@ Several jobs are off until the caller passes `true` for the input of the same na
    | `vite-build` | the command after a locked Composer install and `npm ci` | `vite-build-command` (`npm run build`) |
    | `browser-tests` | the command after Chromium is installed for Playwright, on Linux | `browser-tests-command` (`npm run test:browser`) |
    | `compatibility-highest` | the newest allowed `statamic/cms` raised in the runner, then `composer stan` and `composer test`, on Linux | none |
+   | `js-mutation` | StrykerJS over the caller's JavaScript source, on Linux | `js-mutation-paths` (`src`) |
    | `mutation-smoke` | the command with PCOV loaded | `mutation-smoke-command` (none) |
    | `floor-lint` | the command under the repository's supported floor PHP, `floor-lint-php` (`8.2`) | `floor-lint-command` (`php scripts/lint-floor.php`) |
    | `download-archive` | a check that the GitHub download holds only what the plugin runs | `download-archive-command` (`node scripts/check-download-archive.mjs`) |
@@ -60,3 +61,20 @@ Several jobs are off until the caller passes `true` for the input of the same na
 - [Jobs](Jobs.md): which runners each optional job uses.
 
 <!-- cspell:ignore PCOV phpcs -->
+
+## Mutating JavaScript
+
+`js-mutation: true` runs StrykerJS with its Vitest runner over the JavaScript the caller names in `js-mutation-paths`. The PHP `mutation` job does not touch JavaScript, and the two do not share inputs.
+
+1. **Install StrykerJS in the caller.** Add `@stryker-mutator/core` and `@stryker-mutator/vitest-runner` as dev dependencies, and keep a `stryker.config.json` (or `.js`, `.mjs`, `.cjs`) in the repository root that sets `testRunner` to `vitest`. The job fails with the names it looked for when no configuration is there.
+2. **Name the source.** `js-mutation-paths` lists the directories that hold first-party JavaScript. Test files, `node_modules` and vendored copies under them are skipped.
+3. **Read the result.** A pull request or a push mutates only the changed files, and a pull request that changes none passes having mutated nothing. A scheduled or dispatched run mutates every tracked file under the paths, and fails when there is none. The job summary lists the mutant counts, the score and each unexplained survivor with its file and line.
+
+The job fails on a mutant that survived, on one no test reached, on an annotation without a reason, and on a line whose annotation ignores more than five mutants. Kill a survivor with a test, remove the code, or annotate the line above it:
+
+```js
+// Stryker disable next-line StringLiteral: the prefix is display text that no behavior reads
+export const greet = (name) => 'hi ' + name
+```
+
+The text after the colon is the reason. StrykerJS records an annotation with no text after it, or with no colon, as `Ignored using a comment`, and the job treats that as no reason.
