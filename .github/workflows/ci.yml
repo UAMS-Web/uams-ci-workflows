@@ -108,7 +108,7 @@ name: CI chain
 # skill's check-mutate-ignore-breadth.php, which counts the mutants each annotation removes with the installed plugin and
 # fails on one that removes none or too many, outside the caller's `tests/mutate-ignore-breadth.baseline.json`. It reads
 # the same `mutate-ignore-paths`, takes `mutate-ignore-breadth-timeout-minutes` (default 60), and passes with a notice
-# for a caller that does not have the script.
+# only for callers without the script, the Pest skill, a sync entry for the script or a breadth baseline.
 #
 # What the `mutate` job mutates depends on the caller's event (UAMS-Web/uams-claude-skills#532). A pull request and
 # a push mutate only the PHP files under `mutate-paths` that the commit adds, changes or renames, so a run costs what

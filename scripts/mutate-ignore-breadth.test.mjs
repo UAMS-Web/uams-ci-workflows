@@ -38,7 +38,7 @@ const runOf = (name) => {
 }
 
 /** Runs a step's text under bash in a fresh directory, with a stand-in `php` first on PATH. Measured on macOS only. */
-const runStep = (name, { withScript, phpExit = 0, paths = '' }) => {
+const runStep = (name, { withScript, files = {}, phpExit = 0, paths = '' }) => {
     const work = mkdtempSync(join(tmpdir(), 'breadth-'))
     try {
         const bin = join(work, 'bin')
@@ -51,6 +51,10 @@ const runStep = (name, { withScript, phpExit = 0, paths = '' }) => {
         if (withScript) {
             mkdirSync(join(repo, dirname(SCRIPT)), { recursive: true })
             writeFileSync(join(repo, SCRIPT), '<?php\n')
+        }
+        for (const [path, content] of Object.entries(files)) {
+            mkdirSync(join(repo, dirname(path)), { recursive: true })
+            writeFileSync(join(repo, path), content)
         }
         const output = join(work, 'output')
         writeFileSync(output, '')
@@ -91,6 +95,27 @@ test('a caller without the script gets present=false and a notice, and the step 
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.output, 'present=false\n')
     assert.match(r.stdout, /^::notice::No \.claude\/skills\/pest-testing\/scripts\/check-mutate-ignore-breadth\.php/m)
+})
+
+for (const [reason, files] of Object.entries({
+    'installed Pest skill': { '.claude/skills/pest-testing/SKILL.md': 'Pest' },
+    'synced script': { '.claude/sync-manifest.jsonc': JSON.stringify({ files: [SCRIPT] }) },
+    'existing baseline': { 'tests/mutate-ignore-breadth.baseline.json': '{}' },
+    'empty script': { [SCRIPT]: '' },
+})) {
+    test(`the job rejects a missing or empty required script (${reason})`, () => {
+        const r = runStep('Find the breadth check', { files })
+        assert.equal(r.status, 1, r.stderr)
+        assert.ok(r.stdout.includes('::error::'))
+        assert.ok(r.stdout.includes(SCRIPT))
+        assert.equal(r.output, '')
+    })
+}
+
+test('an unrelated sync manifest does not require the Pest skill', () => {
+    const r = runStep('Find the breadth check', { files: { '.claude/sync-manifest.jsonc': '{"files":[]}' } })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.output, 'present=false\n')
 })
 
 test('every step after the search, the pin read aside, runs only when the script is present', () => {
