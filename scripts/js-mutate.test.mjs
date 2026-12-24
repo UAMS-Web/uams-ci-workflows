@@ -2,6 +2,9 @@
 // check of the optional JavaScript mutation job (UAMS-Web/uams-ci-workflows#216). No Stryker, no git, no network: the
 // repository and the report are stand-ins.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -237,4 +240,42 @@ test('plan: reports its outputs and fails on a setup error', () => {
 
 test('an unknown mode fails', () => {
     assert.equal(run('mutate', {}, {}).code, 1)
+})
+
+// ---------------------------------------------------------------- the job in ci.yml
+
+const ci = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+const jobText = ci.slice(ci.indexOf('\n  js-mutation:\n'), ci.indexOf('\n  mutation-smoke:\n'))
+
+test('ci.yml carries the three inputs, off or defaulted so a caller that sets none is unchanged', () => {
+    assert.match(ci, /\n {6}js-mutation:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/)
+    assert.match(ci, /\n {6}js-mutation-paths:\n {8}description: [^\n]+\n {8}type: string\n {8}default: src\n/)
+    assert.match(ci, /\n {6}js-mutation-timeout-minutes:\n {8}description: [^\n]+\n {8}type: number\n {8}default: 45\n/)
+})
+
+test('ci.yml runs the job only on the input, after pint, on Linux unless a caller names it', () => {
+    assert.ok(jobText.length > 100, 'the js-mutation job was not found')
+    assert.match(jobText, /if: \$\{\{ !cancelled\(\) && inputs\.js-mutation && \(needs\.pint\.result == 'success' \|\| !inputs\.php-checks\) \}\}/)
+    assert.match(jobText, /needs: \[pint\]/)
+    assert.match(jobText, /\|\| '\["ubuntu-latest"\]'\) \}\}/)
+})
+
+test('ci.yml plans, mutates only the planned files and checks, through the action of this repository', () => {
+    assert.equal(jobText.match(/uses: \$\/\.github\/actions\/js-mutate/g)?.length, 2)
+    assert.match(jobText, /mode: plan/)
+    assert.match(jobText, /mode: check/)
+    assert.match(jobText, /npx stryker run --mutate "\$FILES" --reporters json,clear-text/)
+    assert.doesNotMatch(jobText, /jsonReporter/)
+    assert.match(jobText, /fetch-depth: 0/)
+})
+
+test('ci.yml has the job in the result gate and its skipped-by-design list', () => {
+    assert.match(ci, /needs: \[[^\]]*compatibility-highest, js-mutation\]/)
+    assert.ok(ci.includes("!inputs.js-mutation && 'js-mutation ' || ''"))
+})
+
+test('the action file passes its inputs by environment, never into the script text', () => {
+    const action = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'actions', 'js-mutate', 'action.yml'), 'utf8')
+    assert.match(action, /run: node "\$GITHUB_ACTION_PATH\/js-mutate\.mjs" "\$MODE"/)
+    assert.doesNotMatch(action, /run:[^\n]*\$\{\{/)
 })
