@@ -1,0 +1,71 @@
+name: Release bump
+description: >-
+  Plan or apply the move of an organization Composer package's consumers to a new release. `.github/workflows/release-bump.yml`
+  calls it.
+
+inputs:
+  mode:
+    description: "`plan` or `apply`."
+    required: true
+  token:
+    description: The organization GitHub App's installation token.
+    required: true
+  package:
+    description: The Composer package name.
+    required: true
+  release-tag:
+    description: The tag of the published release.
+    required: true
+  prerelease:
+    description: "`true` when the release is a pre-release."
+    default: 'false'
+  organization:
+    description: The organization whose repositories are searched.
+    required: true
+  self-repository:
+    description: The package's own repository, which is never a consumer.
+    required: true
+  project-number:
+    description: The organization project the issues are added to.
+    default: '1'
+  issue-only-repositories:
+    description: Repositories that get an issue and never a pull request.
+    default: ''
+  dry-run:
+    description: "`true` writes nothing."
+    default: 'false'
+  packagist-wait-minutes:
+    description: Minutes to wait for the release to reach Packagist.
+    default: '10'
+  pull-request-assignee:
+    description: The login assigned to each pull request. Empty assigns nobody.
+    default: ''
+  consumer:
+    description: The matrix entry, as JSON. Used by `apply`.
+    default: ''
+  consumer-directory:
+    description: The checkout of the consumer. Used by `apply`.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Release bump (${{ inputs.mode }})
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        GH_TOKEN: ${{ inputs.token }}
+        PACKAGE: ${{ inputs.package }}
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        PRERELEASE: ${{ inputs.prerelease }}
+        ORGANIZATION: ${{ inputs.organization }}
+        SELF_REPOSITORY: ${{ inputs.self-repository }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        ISSUE_ONLY_REPOSITORIES: ${{ inputs.issue-only-repositories }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        PACKAGIST_WAIT_MINUTES: ${{ inputs.packagist-wait-minutes }}
+        PULL_REQUEST_ASSIGNEE: ${{ inputs.pull-request-assignee }}
+        CONSUMER: ${{ inputs.consumer }}
+        CONSUMER_DIR: ${{ inputs.consumer-directory }}
+        RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ inputs.release-tag }}
+      run: node "$GITHUB_ACTION_PATH/release-bump.mjs" "$MODE"

@@ -1,0 +1,187 @@
+name: Release bump
+
+# Moves every consumer of an organization Composer package to a new release (UAMS-Web/uams-ci-workflows#214). When the
+# package publishes a release, the workflow waits for Packagist to list it, finds every non-archived repository of the
+# organization whose default-branch `composer.json` requires the package, and files an issue and opens a pull request in
+# each. It never merges.
+#
+# A caller, in the package's own repository:
+#
+#   on:
+#     release:
+#       types: [published]
+#   jobs:
+#     release-bump:
+#       uses: UAMS-Web/uams-ci-workflows/.github/workflows/release-bump.yml@<tag>
+#       secrets: inherit
+#       with:
+#         package: uams-web/aether-people
+#
+# A pre-release files nothing. `package` defaults to `uams-web/<repository name>`.
+#
+# The workflow mints an installation token of the organization GitHub App (UAMS-Web/uams-claude-skills#1311) with
+# `actions/create-github-app-token`: a pull request opened with the default token does not run CI. The inputs
+# `app-id-variable` and `app-private-key-secret` name the organization variable and the secret that hold the App's id
+# and key, so the caller passes `secrets: inherit` and no key is named in a caller. The App needs, on the consumers,
+# Contents, Issues and Pull requests write, and on the organization, Projects write.
+#
+# Each consumer runs `composer update <package> --with-dependencies --no-install` alone, and the lock may move only that
+# package and the packages it requires. A consumer whose update would move anything else, whose constraint is a shape
+# the workflow does not rewrite, or that uses `patches.lock.json`, gets an issue that says why and no pull request. A
+# second run does nothing in a consumer that already has the branch or an open pull request for the version.
+#
+# `dry-run: true` prints what would be filed and writes nothing. `scripts/release-bump.test.mjs` covers the script and
+# this file.
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: The Composer package name. Empty reads `uams-web/<repository name>`.
+        type: string
+        required: false
+        default: ''
+      release-tag:
+        description: The release tag. Empty reads the tag of the `release` event.
+        type: string
+        required: false
+        default: ''
+      app-id-variable:
+        description: The name of the organization variable that holds the GitHub App's id.
+        type: string
+        required: false
+        default: RELEASE_BUMP_APP_ID
+      app-private-key-secret:
+        description: The name of the secret that holds the GitHub App's private key.
+        type: string
+        required: false
+        default: RELEASE_BUMP_APP_PRIVATE_KEY
+      issue-only-repositories:
+        description: Repositories, one name or full name a line or separated by commas, that get an issue and never a pull request.
+        type: string
+        required: false
+        default: ''
+      dry-run:
+        description: Print what would be filed and opened, and write nothing.
+        type: boolean
+        required: false
+        default: false
+      project-number:
+        description: The organization project the issues are added to.
+        type: number
+        required: false
+        default: 1
+      packagist-wait-minutes:
+        description: Minutes to wait for the release to appear on Packagist before the run fails.
+        type: number
+        required: false
+        default: 10
+      pull-request-assignee:
+        description: The login assigned to each pull request. Empty assigns nobody.
+        type: string
+        required: false
+        default: ''
+
+# Nothing at the workflow level; the App token does the writing.
+permissions: {}
+
+jobs:
+  plan:
+    name: Plan the moves
+    if: vars.RUN_REMOTE_CI != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      package: ${{ steps.names.outputs.package }}
+      tag: ${{ steps.names.outputs.tag }}
+    steps:
+      - name: Name the package and the release
+        id: names
+        shell: bash
+        env:
+          PACKAGE_INPUT: ${{ inputs.package }}
+          TAG_INPUT: ${{ inputs.release-tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
+        run: |
+          package="${PACKAGE_INPUT:-uams-web/${REPOSITORY_NAME}}"
+          tag="${TAG_INPUT:-$EVENT_TAG}"
+          if ! [[ "$package" =~ ^[a-z0-9_.-]+/[a-z0-9_.-]+$ ]]; then echo "::error::the package is '$package', which is not a Composer package name"; exit 1; fi
+          if [ -z "$tag" ]; then echo "::error::no release tag: the event is not a release and release-tag is empty"; exit 1; fi
+          if ! [[ "$tag" =~ ^[A-Za-z0-9._+-]+$ ]]; then echo "::error::the release tag is '$tag', which is not a tag name this workflow accepts"; exit 1; fi
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Mint the App token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars[inputs.app-id-variable] }}
+          private-key: ${{ secrets[inputs.app-private-key-secret] }}
+          owner: ${{ github.repository_owner }}
+      - name: Plan
+        id: plan
+        uses: $/.github/actions/release-bump
+        with:
+          mode: plan
+          token: ${{ steps.token.outputs.token }}
+          package: ${{ steps.names.outputs.package }}
+          release-tag: ${{ steps.names.outputs.tag }}
+          prerelease: ${{ github.event.release.prerelease || 'false' }}
+          organization: ${{ github.repository_owner }}
+          self-repository: ${{ github.repository }}
+          project-number: ${{ inputs.project-number }}
+          issue-only-repositories: ${{ inputs.issue-only-repositories }}
+          dry-run: ${{ inputs.dry-run }}
+          packagist-wait-minutes: ${{ inputs.packagist-wait-minutes }}
+
+  bump:
+    name: Move ${{ matrix.repository }}
+    needs: plan
+    if: vars.RUN_REMOTE_CI != 'false' && !inputs.dry-run && fromJSON(needs.plan.outputs.matrix).include[0] != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Mint the App token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars[inputs.app-id-variable] }}
+          private-key: ${{ secrets[inputs.app-private-key-secret] }}
+          owner: ${{ github.repository_owner }}
+      - name: Check out the consumer
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.base }}
+          token: ${{ steps.token.outputs.token }}
+          path: consumer
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: composer:v2
+      - name: Move the consumer
+        uses: $/.github/actions/release-bump
+        env:
+          # Private packages are read with the App's own token.
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ steps.token.outputs.token }}"}}'
+        with:
+          mode: apply
+          token: ${{ steps.token.outputs.token }}
+          package: ${{ needs.plan.outputs.package }}
+          release-tag: ${{ needs.plan.outputs.tag }}
+          organization: ${{ github.repository_owner }}
+          self-repository: ${{ github.repository }}
+          project-number: ${{ inputs.project-number }}
+          pull-request-assignee: ${{ inputs.pull-request-assignee }}
+          consumer: ${{ toJSON(matrix) }}
+          consumer-directory: ${{ github.workspace }}/consumer

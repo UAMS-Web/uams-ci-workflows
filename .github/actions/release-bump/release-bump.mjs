@@ -1,0 +1,562 @@
+// The steps of `.github/workflows/release-bump.yml` (UAMS-Web/uams-ci-workflows#214). When an organization Composer
+// package publishes a release, `plan` waits for the version to reach Packagist, finds every non-archived repository that
+// requires the package, and decides what each one needs. `apply` runs in one consumer's checkout: it rewrites the
+// constraint, runs `composer update <package>` for that package alone, checks that the lock moved only that package and
+// its own dependencies, then files the issue and opens the pull request.
+//
+// A consumer that cannot be moved safely gets an issue that says why and no pull request. Nothing here merges.
+// No dependencies: Node's own `fetch` and `child_process`.
+
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const PACKAGIST = 'https://repo.packagist.org'
+const DEFAULT_PHP = '8.4'
+
+// ---------------------------------------------------------------- versions and constraints
+
+/** `[major, minor, patch]` of `1.2.3` or `v1.2.3`, or null for anything else (a pre-release suffix included). */
+export function parseVersion(text) {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(text).trim())
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+}
+
+export const formatVersion = (v) => v.join('.')
+
+export function compareVersions(a, b) {
+    for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
+    return 0
+}
+
+/** A version written with one to three numbers (`0.4`, `1`), the missing ones read as zero. */
+function parseLoose(text) {
+    const m = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(text.trim())
+    return m ? [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)] : null
+}
+
+/** A release tag is a pre-release when the event says so or the tag carries a suffix such as `-beta.1`. */
+export const isPrerelease = (tag, flag) => flag === true || flag === 'true' || parseVersion(tag) === null
+
+/** Whether moving a caret or exact pin from `floor` to `release` leaves the range the caret allowed. */
+function crossesCaret(floor, release) {
+    if (floor[0] !== release[0]) return true
+    return floor[0] === 0 && floor[1] !== release[1]
+}
+
+/**
+ * What one constraint needs for `release`.
+ *   { kind: 'skip', reason }                 nothing to do
+ *   { kind: 'bump', constraint, crossing }   the rewritten constraint; `crossing` names a minor or major crossing
+ *   { kind: 'issue-only', reason }           a constraint this cannot rewrite safely
+ */
+export function rewriteConstraint(constraint, release) {
+    const rel = parseVersion(release)
+    if (rel === null) throw new Error(`the release \`${release}\` is not a version of the form major.minor.patch`)
+    const text = String(constraint).trim()
+    const crossingWord = (floor) => (crossesCaret(floor, rel) ? (floor[0] === rel[0] ? 'minor' : 'major') : null)
+
+    if (text === '*') return { kind: 'skip', reason: 'the constraint accepts every version' }
+
+    let m = /^\^\s*(.+)$/.exec(text)
+    if (m) {
+        const floor = parseLoose(m[1])
+        if (floor === null) return { kind: 'issue-only', reason: `the caret constraint \`${text}\` is not a plain version` }
+        if (compareVersions(floor, rel) >= 0) return { kind: 'skip', reason: 'the constraint is already at or above the release' }
+        return { kind: 'bump', constraint: `^${formatVersion(rel)}`, crossing: crossingWord(floor) }
+    }
+
+    m = /^>=\s*(\d+(?:\.\d+){0,2})((?:[\s,]+<\s*v?\d+(?:\.\d+){0,2})?)$/.exec(text)
+    if (m) {
+        const floor = parseLoose(m[1])
+        if (compareVersions(floor, rel) >= 0) return { kind: 'skip', reason: 'the constraint is already at or above the release' }
+        const upper = /<\s*v?(\d+(?:\.\d+){0,2})/.exec(m[2])
+        if (upper && compareVersions(rel, parseLoose(upper[1])) >= 0) {
+            return { kind: 'issue-only', reason: `the release is outside the upper bound of \`${text}\`` }
+        }
+        return { kind: 'bump', constraint: `>=${formatVersion(rel)}${m[2]}`, crossing: null }
+    }
+
+    m = /^=?\s*v?(\d+\.\d+\.\d+)$/.exec(text)
+    if (m) {
+        const pin = parseVersion(m[1])
+        if (compareVersions(pin, rel) >= 0) return { kind: 'skip', reason: 'the pin is already at or above the release' }
+        return { kind: 'bump', constraint: formatVersion(rel), crossing: crossingWord(pin) }
+    }
+
+    if (/^(dev-|@dev)/.test(text) || /-dev$/.test(text)) return { kind: 'skip', reason: 'the constraint tracks a branch, not a release' }
+    return { kind: 'issue-only', reason: `the constraint \`${text}\` is not a shape this workflow rewrites` }
+}
+
+/** Where `composer.json` requires `pkg`: `{ section, constraint }`, or null. `require` is read before `require-dev`. */
+export function findRequirement(composer, pkg) {
+    for (const section of ['require', 'require-dev']) {
+        const value = composer?.[section]?.[pkg]
+        if (typeof value === 'string') return { section, constraint: value }
+    }
+    return null
+}
+
+/** The text of `composer.json` with the one constraint replaced, every other byte as it was. Throws unless exactly one matches. */
+export function replaceConstraint(text, pkg, from, to) {
+    const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const pattern = new RegExp(`("${escape(pkg)}"\\s*:\\s*)"${escape(from)}"`, 'g')
+    const hits = text.match(pattern) ?? []
+    if (hits.length !== 1) throw new Error(`composer.json holds ${hits.length} entries for \`${pkg}\` at \`${from}\`; expected exactly one`)
+    return text.replace(pattern, `$1"${to.replace(/\$/g, '$$$$')}"`)
+}
+
+/** The PHP minor a consumer installs: `config.platform.php` read as the chain reads it, else the default. */
+export function phpMinor(composer) {
+    const pin = composer?.config?.platform?.php
+    if (pin === undefined || pin === null || pin === '') return DEFAULT_PHP
+    const m = /^(\d+\.\d+)(\.\d+)*$/.exec(String(pin))
+    if (!m) throw new Error(`config.platform.php is '${pin}', which is not a version of the form major.minor or major.minor.patch`)
+    return m[1]
+}
+
+// ---------------------------------------------------------------- the lock
+
+const lockPackages = (lock) => new Map([...(lock?.packages ?? []), ...(lock?.['packages-dev'] ?? [])].map((p) => [p.name, p]))
+const isPlatform = (name) => name === 'php' || name.startsWith('ext-') || name.startsWith('lib-') || name === 'composer-plugin-api'
+
+/** The package and everything it requires, transitively, as the lock resolved it. */
+export function dependencyClosure(lock, pkg) {
+    const all = lockPackages(lock)
+    const seen = new Set()
+    const walk = (name) => {
+        if (seen.has(name) || isPlatform(name)) return
+        seen.add(name)
+        for (const dep of Object.keys(all.get(name)?.require ?? {})) walk(dep)
+    }
+    walk(pkg)
+    return seen
+}
+
+/**
+ * What changed between two locks. `unexpected` is every added, removed or moved package outside `pkg` and the packages
+ * `pkg` requires in the new lock. A lock whose `content-hash` alone moved is not a change to a package.
+ */
+export function lockChanges(before, after, pkg) {
+    const a = lockPackages(before)
+    const b = lockPackages(after)
+    const changed = []
+    for (const name of new Set([...a.keys(), ...b.keys()])) {
+        const was = a.get(name)?.version ?? null
+        const now = b.get(name)?.version ?? null
+        if (was !== now) changed.push({ name, from: was, to: now })
+    }
+    changed.sort((x, y) => x.name.localeCompare(y.name))
+    const allowed = dependencyClosure(after, pkg)
+    return { changed, unexpected: changed.filter((c) => !allowed.has(c.name)) }
+}
+
+// ---------------------------------------------------------------- text of the issue and the pull request
+
+const cleanVersion = (tag) => formatVersion(parseVersion(tag))
+
+export const branchName = (pkg, tag) => `bump/${pkg}-${cleanVersion(tag)}`
+export const issueTitle = (pkg, tag) => `Move \`${pkg}\` to ${cleanVersion(tag)}`
+
+function crossingSentence(crossing, pkg, tag) {
+    if (!crossing) return ''
+    return `\n\nThe move crosses a ${crossing} version of \`${pkg}\`: the old constraint did not allow ${cleanVersion(tag)}, so the new one is a caret on the new ${crossing === 'minor' ? 'minor' : 'major'} line.`
+}
+
+/** The issue body. `plan.reason` is set for a consumer that gets no pull request. */
+export function issueBody({ pkg, tag, releaseUrl, section, from, to, crossing, reason }) {
+    const lines = [
+        `Move \`${pkg}\` to ${cleanVersion(tag)}, the release [${tag}](${releaseUrl}), in this repository.`,
+        '',
+        '## Why',
+        '',
+        `\`${pkg}\` ${cleanVersion(tag)} is published. This repository requires it in \`${section}\` as \`${from}\`.${crossingSentence(crossing, pkg, tag)}`,
+        '',
+        '## Approach',
+        '',
+        reason
+            ? `A pull request was not opened: ${reason}. The constraint is moved by hand, with \`composer update ${pkg}\` and a read of the lock diff.`
+            : `Raise the constraint to \`${to}\` and run \`composer update ${pkg}\`, so the lock moves only that package and its own dependencies.`,
+        '',
+        '## Acceptance criteria',
+        '',
+        `- [ ] \`composer.json\` allows \`${pkg}\` ${cleanVersion(tag)}, and \`composer.lock\` resolves it to that version.`,
+        '- [ ] The lock diff touches only that package and its own dependencies.',
+    ]
+    return lines.join('\n') + '\n'
+}
+
+export const pullRequestTitle = issueTitle
+
+export function pullRequestBody({ pkg, tag, releaseUrl, issue, from, to, crossing, changed }) {
+    const rows = changed.map((c) => `- \`${c.name}\`: ${c.from ?? 'not installed'} to ${c.to ?? 'removed'}`)
+    return [
+        `Closes #${issue}.`,
+        '',
+        `Moves \`${pkg}\` from \`${from}\` to \`${to}\` for the release [${tag}](${releaseUrl}).${crossingSentence(crossing, pkg, tag)}`,
+        '',
+        '## Approach',
+        '',
+        `\`composer update ${pkg}\` was run on its own, so the lock moved only the packages below:`,
+        '',
+        ...rows,
+        '',
+        '## Test plan',
+        '',
+        'Run on the local environment.',
+        '',
+        `- [ ] The release notes of \`${pkg}\` ${cleanVersion(tag)} were read for anything that changes how this repository uses it.`,
+        '',
+    ].join('\n')
+}
+
+// ---------------------------------------------------------------- the API
+
+class HttpError extends Error {
+    constructor(method, path, status, message) {
+        super(`${method} ${path} answered ${status}: ${message}`)
+        this.status = status
+    }
+}
+
+function client(env, { fetch, sleep }) {
+    const api = env.GITHUB_API_URL || 'https://api.github.com'
+    const request = async (method, path, body) => {
+        // A write is never repeated: a second one could file a second issue or pull request.
+        const attempts = method === 'GET' ? 4 : 1
+        for (let attempt = 1; ; attempt++) {
+            let response
+            let text
+            try {
+                response = await fetch(path.startsWith('http') ? path : `${api}${path}`, {
+                    method,
+                    headers: {
+                        accept: 'application/vnd.github+json',
+                        authorization: `Bearer ${env.GH_TOKEN}`,
+                        'x-github-api-version': '2022-11-28',
+                        'user-agent': 'uams-ci-workflows-release-bump',
+                    },
+                    body: body === undefined ? undefined : JSON.stringify(body),
+                })
+                text = await response.text()
+            } catch (error) {
+                if (attempt < attempts) {
+                    await sleep(2000 * attempt)
+                    continue
+                }
+                throw new HttpError(method, path, 'no response', error.message)
+            }
+            if (response.status >= 500 && attempt < attempts) {
+                await sleep(2000 * attempt)
+                continue
+            }
+            if (!response.ok && response.status !== 404) {
+                throw new HttpError(method, path, response.status, text.slice(0, 300))
+            }
+            return { status: response.status, json: text ? JSON.parse(text) : null }
+        }
+    }
+    const get = async (path) => (await request('GET', path)).json
+    /** Every item of a list endpoint, read to the end; a short page ends it. */
+    const list = async (path) => {
+        const out = []
+        for (let page = 1; page <= 50; page++) {
+            const items = (await get(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`)) ?? []
+            out.push(...items)
+            if (items.length < 100) return out
+        }
+        throw new Error(`${path} has more than 5000 items; stopped reading`)
+    }
+    const send = async (method, path, body) => (await request(method, path, body)).json
+    return { get, list, send, request }
+}
+
+/** The organization's repositories that can be changed: not archived, not disabled. */
+export async function organizationRepositories(api, org) {
+    const repos = await api.list(`/orgs/${org}/repos?type=all`)
+    return repos.filter((r) => !r.archived && !r.disabled)
+}
+
+async function readComposer(api, repo) {
+    const file = await api.get(`/repos/${repo.full_name}/contents/composer.json?ref=${encodeURIComponent(repo.default_branch)}`)
+    if (!file || !file.content) return null
+    try {
+        return JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'))
+    } catch (error) {
+        throw new Error(`${repo.full_name} composer.json is not valid JSON: ${error.message}`)
+    }
+}
+
+/** An open pull request or a branch for this version, or an open issue with the title. */
+async function existing(api, repo, pkg, tag) {
+    const branch = branchName(pkg, tag)
+    const ref = await api.request('GET', `/repos/${repo}/git/ref/heads/${branch}`)
+    const org = repo.split('/')[0]
+    const prs = await api.get(`/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${org}:${branch}`)}&per_page=100`)
+    const title = issueTitle(pkg, tag)
+    const issues = (await api.list(`/repos/${repo}/issues?state=open`)).filter((i) => !i.pull_request && i.title === title)
+    return { branch: ref.status === 200, pullRequest: (prs ?? [])[0] ?? null, issue: issues[0] ?? null }
+}
+
+// ---------------------------------------------------------------- Packagist
+
+/** Polls Packagist until it lists the release, or throws once the minutes run out. */
+export async function waitForPackagist(pkg, tag, { fetch, sleep, minutes, interval = 30_000 }) {
+    const want = cleanVersion(tag)
+    const deadline = Math.ceil((minutes * 60_000) / interval)
+    for (let attempt = 1; attempt <= Math.max(deadline, 1); attempt++) {
+        const response = await fetch(`${PACKAGIST}/p2/${pkg}.json`, { headers: { 'user-agent': 'uams-ci-workflows-release-bump' } })
+        if (response.ok) {
+            const versions = (await response.json()).packages?.[pkg] ?? []
+            if (versions.some((v) => String(v.version).replace(/^v/, '') === want)) return attempt
+        }
+        if (attempt < deadline) await sleep(interval)
+    }
+    throw new Error(`Packagist does not list ${pkg} ${want} after ${minutes} minutes. Check that the package's webhook or auto-update ran, then re-run the workflow.`)
+}
+
+// ---------------------------------------------------------------- the project board
+
+/** Puts the issue on the organization's board and sets its Status. A failure is reported and does not stop the run. */
+async function placeOnBoard(api, org, number, issueNodeId, status, warn) {
+    try {
+        const found = await api.send('POST', '/graphql', {
+            query: `query($org:String!,$n:Int!){organization(login:$org){projectV2(number:$n){id field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}}}}`,
+            variables: { org, n: number },
+        })
+        const project = found?.data?.organization?.projectV2
+        const option = project?.field?.options?.find((o) => o.name === status)
+        if (!project || !option) throw new Error(`project ${number} or its Status option "${status}" was not found: ${JSON.stringify(found?.errors ?? found).slice(0, 200)}`)
+        const added = await api.send('POST', '/graphql', {
+            query: `mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}`,
+            variables: { p: project.id, c: issueNodeId },
+        })
+        const item = added?.data?.addProjectV2ItemById?.item?.id
+        if (!item) throw new Error(`the issue was not added: ${JSON.stringify(added?.errors ?? added).slice(0, 200)}`)
+        const set = await api.send('POST', '/graphql', {
+            query: `mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}`,
+            variables: { p: project.id, i: item, f: project.field.id, o: option.id },
+        })
+        if (set?.errors) throw new Error(JSON.stringify(set.errors).slice(0, 200))
+        return true
+    } catch (error) {
+        warn(`The issue was filed but not placed on project ${number}: ${error.message}`)
+        return false
+    }
+}
+
+async function fileIssue(api, o, repo, body) {
+    const issue = await api.send('POST', `/repos/${repo}/issues`, {
+        title: issueTitle(o.pkg, o.tag),
+        body,
+        labels: ['afk'],
+        type: 'Task',
+    })
+    return issue
+}
+
+// ---------------------------------------------------------------- the modes
+
+const split = (text) => String(text ?? '').split(/[\s,]+/).filter(Boolean)
+
+/**
+ * `plan`: what every consumer needs. Returns `{ rows, matrix }`. With `dryRun` nothing is written and the matrix is empty;
+ * otherwise the issue-only consumers get their issue here and each other consumer goes to the matrix.
+ */
+export async function plan(o, deps) {
+    const rows = []
+    if (isPrerelease(o.tag, o.prerelease)) {
+        return { rows, matrix: { include: [] }, skipped: `${o.tag} is a pre-release; nothing is filed` }
+    }
+    await waitForPackagist(o.pkg, o.tag, { fetch: deps.fetch, sleep: deps.sleep, minutes: o.packagistMinutes })
+    const api = client(o.env, deps)
+    const issueOnly = new Set(split(o.issueOnly).map((s) => s.toLowerCase()))
+    const include = []
+    for (const repo of await organizationRepositories(api, o.org)) {
+        if (repo.full_name.toLowerCase() === o.self.toLowerCase()) continue
+        const composer = await readComposer(api, repo)
+        const need = composer && findRequirement(composer, o.pkg)
+        if (!need) continue
+        const verdict = rewriteConstraint(need.constraint, o.tag)
+        const row = { repository: repo.full_name, section: need.section, from: need.constraint, to: verdict.constraint ?? null, action: null }
+        if (verdict.kind === 'skip') {
+            rows.push({ ...row, action: `skipped: ${verdict.reason}` })
+            continue
+        }
+        const found = await existing(api, repo.full_name, o.pkg, o.tag)
+        if (found.branch || found.pullRequest) {
+            rows.push({ ...row, action: 'skipped: the branch or an open pull request already exists' })
+            continue
+        }
+        const forced = issueOnly.has(repo.full_name.toLowerCase()) || issueOnly.has(repo.name.toLowerCase())
+        const reason = verdict.kind === 'issue-only' ? verdict.reason : forced ? 'this repository is on the issue-only list, because its lock moves follow a set order' : null
+        if (reason) {
+            if (found.issue) {
+                rows.push({ ...row, action: `skipped: issue #${found.issue.number} is already open` })
+                continue
+            }
+            row.action = o.dryRun ? `would file an issue only: ${reason}` : 'filed an issue only'
+            if (!o.dryRun) {
+                const body = issueBody({ ...o, ...row, section: need.section, crossing: verdict.crossing ?? null, reason })
+                const issue = await fileIssue(api, o, repo.full_name, body)
+                row.action += ` (#${issue.number})`
+                await placeOnBoard(api, o.org, o.project, issue.node_id, 'Todo', deps.warn)
+            }
+            rows.push(row)
+            continue
+        }
+        row.action = o.dryRun ? 'would file an issue and open a pull request' : 'queued for the pull request'
+        rows.push(row)
+        include.push({
+            repository: repo.full_name,
+            base: repo.default_branch,
+            php: phpMinor(composer),
+            from: need.constraint,
+            to: verdict.constraint,
+            crossing: verdict.crossing ?? '',
+        })
+    }
+    return { rows, matrix: { include: o.dryRun ? [] : include } }
+}
+
+const run = (deps, cmd, args, cwd) => deps.exec(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+
+/**
+ * `apply`: one consumer, checked out at `o.dir` on its default branch. Returns what was done, as `{ outcome, ... }`.
+ * `outcome` is `pull-request`, `issue-only` or `skipped`.
+ */
+export async function apply(o, deps) {
+    const api = client(o.env, deps)
+    const consumer = o.consumer
+    const composerPath = join(o.dir, 'composer.json')
+    const lockPath = join(o.dir, 'composer.lock')
+    const original = readFileSync(composerPath, 'utf8')
+    const lockBefore = existsSync(lockPath) ? JSON.parse(readFileSync(lockPath, 'utf8')) : null
+    const details = { ...o, section: findRequirement(JSON.parse(original), o.pkg)?.section ?? 'require', from: consumer.from, to: consumer.to, crossing: consumer.crossing || null }
+    const releaseUrl = o.releaseUrl
+
+    const found = await existing(api, consumer.repository, o.pkg, o.tag)
+    if (found.branch || found.pullRequest) return { outcome: 'skipped', reason: 'the branch or an open pull request already exists' }
+
+    const issueOnly = async (reason) => {
+        const number = found.issue?.number ?? (await (async () => {
+            const issue = await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason }))
+            await placeOnBoard(api, o.org, o.project, issue.node_id, 'Todo', deps.warn)
+            return issue.number
+        })())
+        return { outcome: 'issue-only', reason, issue: number }
+    }
+
+    if (!lockBefore) return issueOnly('the repository has no `composer.lock` to move')
+    if (existsSync(join(o.dir, 'patches.lock.json'))) {
+        return issueOnly('it uses `cweagans/composer-patches` and `patches.lock.json` may need relocking, which this workflow does not do')
+    }
+
+    writeFileSync(composerPath, replaceConstraint(original, o.pkg, consumer.from, consumer.to))
+    try {
+        run(deps, 'composer', ['update', o.pkg, '--with-dependencies', '--no-interaction', '--no-progress', '--no-install', '--no-scripts', '--no-plugins'], o.dir)
+    } catch (error) {
+        writeFileSync(composerPath, original)
+        return issueOnly(`\`composer update ${o.pkg}\` failed: ${String(error.stderr ?? error.message).trim().split('\n').slice(-3).join(' ').slice(0, 300)}`)
+    }
+    const lockAfter = JSON.parse(readFileSync(lockPath, 'utf8'))
+    const diff = lockChanges(lockBefore, lockAfter, o.pkg)
+    const resolved = [...(lockAfter.packages ?? []), ...(lockAfter['packages-dev'] ?? [])].find((p) => p.name === o.pkg)?.version ?? null
+    const resolvedVersion = resolved === null ? null : parseVersion(resolved)
+    if (resolvedVersion === null || compareVersions(resolvedVersion, parseVersion(o.tag)) < 0) {
+        return restore(deps, o, original, lockBefore, issueOnly, `the lock resolves \`${o.pkg}\` to ${resolved ?? 'nothing'}, not ${cleanVersion(o.tag)}`)
+    }
+    if (diff.unexpected.length > 0) {
+        const names = diff.unexpected.map((c) => `\`${c.name}\``).join(', ')
+        return restore(deps, o, original, lockBefore, issueOnly, `the update would also move ${names}, which are not \`${o.pkg}\` or its own dependencies`)
+    }
+
+    const issue = found.issue ?? (await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason: null })))
+    if (!found.issue) await placeOnBoard(api, o.org, o.project, issue.node_id, 'In Progress', deps.warn)
+    const branch = branchName(o.pkg, o.tag)
+    const message = `build: move \`${o.pkg}\` to ${cleanVersion(o.tag)}`
+    run(deps, 'git', ['checkout', '-b', branch], o.dir)
+    run(deps, 'git', ['add', 'composer.json', 'composer.lock'], o.dir)
+    run(deps, 'git', ['-c', `user.name=${o.gitName}`, '-c', `user.email=${o.gitEmail}`, 'commit', '-m', message, '-m', `Closes #${issue.number}.`], o.dir)
+    run(deps, 'git', ['push', 'origin', branch], o.dir)
+    const pr = await api.send('POST', `/repos/${consumer.repository}/pulls`, {
+        title: pullRequestTitle(o.pkg, o.tag),
+        head: branch,
+        base: consumer.base,
+        draft: false,
+        body: pullRequestBody({ ...details, pkg: o.pkg, tag: o.tag, releaseUrl, issue: issue.number, changed: diff.changed }),
+    })
+    if (o.assignee) await api.send('POST', `/repos/${consumer.repository}/issues/${pr.number}/assignees`, { assignees: [o.assignee] })
+    return { outcome: 'pull-request', issue: issue.number, pullRequest: pr.number }
+}
+
+async function restore(deps, o, original, lockBefore, issueOnly, reason) {
+    writeFileSync(join(o.dir, 'composer.json'), original)
+    writeFileSync(join(o.dir, 'composer.lock'), JSON.stringify(lockBefore))
+    return issueOnly(reason)
+}
+
+// ---------------------------------------------------------------- entry point
+
+const table = (rows) => {
+    if (rows.length === 0) return 'No repository requires the package.\n'
+    const cell = (s) => String(s ?? '').replace(/\|/g, '\\|')
+    return [
+        '| Repository | Section | Constraint | New constraint | Action |',
+        '| --- | --- | --- | --- | --- |',
+        ...rows.map((r) => `| ${cell(r.repository)} | ${cell(r.section)} | \`${cell(r.from)}\` | ${r.to ? `\`${cell(r.to)}\`` : ''} | ${cell(r.action)} |`),
+        '',
+    ].join('\n')
+}
+
+export async function main(mode, env, deps) {
+    const summary = (text) => env.GITHUB_STEP_SUMMARY && appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n`)
+    const output = (name, value) => env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, `${name}=${value}\n`)
+    const o = {
+        env,
+        pkg: env.PACKAGE,
+        tag: env.RELEASE_TAG,
+        prerelease: env.PRERELEASE,
+        org: env.ORGANIZATION,
+        self: env.SELF_REPOSITORY || '',
+        project: Number(env.PROJECT_NUMBER || 1),
+        issueOnly: env.ISSUE_ONLY_REPOSITORIES,
+        dryRun: env.DRY_RUN === 'true',
+        packagistMinutes: Number(env.PACKAGIST_WAIT_MINUTES || 10),
+        releaseUrl: env.RELEASE_URL || `https://github.com/${env.SELF_REPOSITORY}/releases/tag/${env.RELEASE_TAG}`,
+        assignee: env.PULL_REQUEST_ASSIGNEE || '',
+        gitName: env.GIT_NAME || 'github-actions[bot]',
+        gitEmail: env.GIT_EMAIL || '41898282+github-actions[bot]@users.noreply.github.com',
+    }
+    if (!parseVersion(o.tag) && mode === 'apply') throw new Error(`the release tag \`${o.tag}\` is not a version`)
+    if (mode === 'plan') {
+        const result = await plan(o, deps)
+        output('matrix', JSON.stringify(result.matrix))
+        summary(`## Moving consumers of \`${o.pkg}\` to ${o.tag}${o.dryRun ? ' (dry run)' : ''}\n`)
+        summary(result.skipped ? `${result.skipped}.` : table(result.rows))
+        return result
+    }
+    if (mode === 'apply') {
+        const result = await apply({ ...o, consumer: JSON.parse(env.CONSUMER), dir: env.CONSUMER_DIR }, deps)
+        summary(`### ${JSON.parse(env.CONSUMER).repository}: ${result.outcome}${result.reason ? `, ${result.reason}` : ''}${result.pullRequest ? ` (pull request #${result.pullRequest})` : ''}`)
+        return result
+    }
+    throw new Error(`unknown mode \`${mode}\`; expected plan or apply`)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const deps = {
+        fetch: globalThis.fetch,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        exec: execFileSync,
+        warn: (m) => console.log(`::warning::${m}`),
+    }
+    main(process.argv[2], process.env, deps).then(
+        (result) => console.log(JSON.stringify(result?.rows ? { rows: result.rows.length, queued: result.matrix.include.length } : result)),
+        (error) => {
+            console.log(`::error::${error.message}`)
+            process.exit(1)
+        },
+    )
+}

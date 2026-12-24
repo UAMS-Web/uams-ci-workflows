@@ -1,0 +1,404 @@
+// Run with `node --test scripts/*.test.mjs`. Covers `.github/actions/release-bump/release-bump.mjs` against a stand-in for
+// the GitHub and Packagist APIs, and the text of `.github/workflows/release-bump.yml` (UAMS-Web/uams-ci-workflows#214).
+// No network call, no Composer.
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+    apply, branchName, dependencyClosure, isPrerelease, issueBody, issueTitle, lockChanges, phpMinor, plan, pullRequestBody,
+    replaceConstraint, rewriteConstraint, waitForPackagist,
+} from '../.github/actions/release-bump/release-bump.mjs'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const workflow = readFileSync(join(root, '.github', 'workflows', 'release-bump.yml'), 'utf8').replace(/\r\n/g, '\n')
+const PKG = 'uams-web/aether-people'
+
+// ---------------------------------------------------------------- constraint shapes
+
+const bump = (constraint, release) => rewriteConstraint(constraint, release)
+
+test('a range moves its floor and keeps its ceiling', () => {
+    assert.deepEqual(bump('>=0.4.1 <1.0.0', 'v0.4.2'), { kind: 'bump', constraint: '>=0.4.2 <1.0.0', crossing: null })
+    assert.deepEqual(bump('>=0.4.1,<1.0.0', 'v0.4.2'), { kind: 'bump', constraint: '>=0.4.2,<1.0.0', crossing: null })
+    assert.deepEqual(bump('>=0.4', '0.4.2'), { kind: 'bump', constraint: '>=0.4.2', crossing: null })
+})
+
+test('a range whose ceiling the release reaches is an issue, not a rewrite', () => {
+    const verdict = bump('>=0.4.1 <0.5.0', 'v0.5.0')
+    assert.equal(verdict.kind, 'issue-only')
+    assert.match(verdict.reason, /upper bound/)
+})
+
+test('a caret becomes a caret on the release', () => {
+    assert.deepEqual(bump('^0.4.1', 'v0.4.2'), { kind: 'bump', constraint: '^0.4.2', crossing: null })
+    assert.deepEqual(bump('^1.2.0', 'v1.3.0'), { kind: 'bump', constraint: '^1.3.0', crossing: null })
+})
+
+test('a caret on a 0.x release that crosses a minor is flagged', () => {
+    assert.deepEqual(bump('^0.4.1', 'v0.5.0'), { kind: 'bump', constraint: '^0.5.0', crossing: 'minor' })
+})
+
+test('a caret that crosses a major is flagged as a major', () => {
+    assert.deepEqual(bump('^1.9.0', 'v2.0.0'), { kind: 'bump', constraint: '^2.0.0', crossing: 'major' })
+})
+
+test('an exact pin moves to the release', () => {
+    assert.deepEqual(bump('0.4.1', 'v0.4.2'), { kind: 'bump', constraint: '0.4.2', crossing: null })
+    assert.deepEqual(bump('=0.4.1', 'v0.4.2'), { kind: 'bump', constraint: '0.4.2', crossing: null })
+})
+
+test('a constraint already at or above the release is skipped, in every shape', () => {
+    for (const c of ['>=0.4.2 <1.0.0', '>=0.5.0', '^0.4.2', '^0.5.0', '0.4.2', '0.9.9', '*']) {
+        assert.equal(bump(c, 'v0.4.2').kind, 'skip', c)
+    }
+})
+
+test('a branch constraint is skipped and an unknown shape is an issue', () => {
+    assert.equal(bump('dev-main', 'v0.4.2').kind, 'skip')
+    for (const c of ['~0.4.1', '^0.4 || ^0.5', '0.4.*', '^0.4.1-beta']) assert.equal(bump(c, 'v0.4.2').kind, 'issue-only', c)
+})
+
+test('a release that is not a plain version is refused', () => {
+    assert.throws(() => rewriteConstraint('^0.4.1', 'v0.5.0-beta.1'), /not a version/)
+    assert.equal(isPrerelease('v0.5.0-beta.1', false), true)
+    assert.equal(isPrerelease('v0.5.0', true), true)
+    assert.equal(isPrerelease('v0.5.0', 'false'), false)
+})
+
+test('the control: the table above moves a real constraint, so a clean skip list means something', () => {
+    assert.equal(bump('^0.4.1', 'v0.4.2').kind, 'bump')
+    assert.equal(bump('^0.4.2', 'v0.4.2').kind, 'skip')
+})
+
+test('replaceConstraint changes one entry and leaves every other byte', () => {
+    const text = '{\n    "require": {\n        "uams-web/aether-people": "^0.4.1",\n        "uams-web/aether-people-extra": "^0.4.1"\n    }\n}\n'
+    const out = replaceConstraint(text, PKG, '^0.4.1', '^0.4.2')
+    assert.equal(out, text.replace('"uams-web/aether-people": "^0.4.1"', '"uams-web/aether-people": "^0.4.2"'))
+    assert.throws(() => replaceConstraint(text, PKG, '^9.9.9', '^0.4.2'), /exactly one/)
+    assert.equal(replaceConstraint('{"require":{"a/b":"^1.0.0"}}', 'a/b', '^1.0.0', '$1$&'), '{"require":{"a/b":"$1$&"}}')
+})
+
+test('phpMinor reads the platform pin as the chain does', () => {
+    assert.equal(phpMinor({}), '8.4')
+    assert.equal(phpMinor({ config: { platform: { php: '8.3.7' } } }), '8.3')
+    assert.throws(() => phpMinor({ config: { platform: { php: '8.4.x' } } }), /not a version/)
+})
+
+// ---------------------------------------------------------------- the lock
+
+const pkgs = (...list) => ({ packages: list.map(([name, version, require = {}]) => ({ name, version, require })), 'packages-dev': [] })
+
+test('the lock may move the package and the packages it requires, and nothing else', () => {
+    const before = pkgs([PKG, '0.4.1', { 'uams-web/shared': '^1.0', php: '^8.3' }], ['uams-web/shared', '1.0.0'], ['laravel/framework', '12.0.0'])
+    const ok = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.0.0'])
+    assert.deepEqual(lockChanges(before, ok, PKG).unexpected, [])
+    assert.deepEqual(lockChanges(before, ok, PKG).changed.map((c) => c.name), [PKG, 'uams-web/shared'])
+    const bad = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.1.0'])
+    assert.deepEqual(lockChanges(before, bad, PKG).unexpected.map((c) => c.name), ['laravel/framework'])
+})
+
+test('a package added or removed outside the closure is unexpected, and the closure is transitive', () => {
+    const before = pkgs([PKG, '0.4.1'], ['x/y', '1.0.0'])
+    const after = pkgs([PKG, '0.4.2', { 'a/a': '*' }], ['a/a', '1.0.0', { 'b/b': '*' }], ['b/b', '1.0.0'])
+    assert.deepEqual([...dependencyClosure(after, PKG)].sort(), ['a/a', 'b/b', PKG])
+    const diff = lockChanges(before, after, PKG)
+    assert.deepEqual(diff.unexpected.map((c) => `${c.name}:${c.from}:${c.to}`), ['x/y:1.0.0:null'])
+})
+
+// ---------------------------------------------------------------- text
+
+test('the issue and pull request text carries what a reader needs and nothing a rule forbids', () => {
+    const base = { pkg: PKG, tag: 'v0.5.0', releaseUrl: 'https://github.com/UAMS-Web/aether-people/releases/tag/v0.5.0', section: 'require', from: '^0.4.1', to: '^0.5.0', crossing: 'minor' }
+    const issue = issueBody({ ...base, reason: null })
+    const noIssue = issueBody({ ...base, reason: 'the update would also move `laravel/framework`' })
+    const pr = pullRequestBody({ ...base, issue: 12, changed: [{ name: PKG, from: '0.4.1', to: '0.5.0' }] })
+    assert.equal(issueTitle(PKG, 'v0.5.0'), 'Move `uams-web/aether-people` to 0.5.0')
+    assert.equal(branchName(PKG, 'v0.5.0'), 'bump/uams-web/aether-people-0.5.0')
+    assert.match(issue, /crosses a minor version/)
+    assert.match(noIssue, /A pull request was not opened: the update would also move `laravel\/framework`/)
+    assert.match(pr, /^Closes #12\.$/m)
+    assert.equal((pr.match(/\bCloses\b/g) ?? []).length, 1)
+    for (const text of [issue, noIssue, pr]) {
+        assert.doesNotMatch(text, /\u2014/)
+        assert.doesNotMatch(text, /[\u{1F000}-\u{1FAFF}\u2600-\u27BF]/u)
+        assert.doesNotMatch(text, /generated|Claude|session/i)
+    }
+    assert.match(pr, /## Test plan\n\nRun on the local environment\.\n\n- \[ \]/)
+})
+
+// ---------------------------------------------------------------- a stand-in API
+
+const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64')
+
+/** Routes `fetch` over a table of repositories. `log` collects every write. */
+function stand(over = {}) {
+    const log = []
+    const repos = over.repos ?? {}
+    const sleeps = []
+    const json = (value, status = 200) => ({ ok: status < 300, status, text: async () => (value === null ? '' : JSON.stringify(value)), json: async () => value })
+    const fetch = async (url, init = {}) => {
+        const method = init.method ?? 'GET'
+        const path = url.replace('https://api.github.com', '')
+        if (url.startsWith('https://repo.packagist.org')) {
+            const calls = (over.packagistCalls = (over.packagistCalls ?? 0) + 1)
+            const listed = calls > (over.packagistMisses ?? 0)
+            return json({ packages: { [PKG]: listed ? [{ version: 'v0.4.2' }, { version: '0.4.1' }] : [{ version: '0.4.1' }] } })
+        }
+        if (method !== 'GET') log.push({ method, path, body: init.body ? JSON.parse(init.body) : undefined })
+        if (path === '/graphql') {
+            const q = JSON.parse(init.body).query
+            if (q.startsWith('query')) return json({ data: { organization: { projectV2: { id: 'P', field: { id: 'F', options: [{ id: 'o1', name: 'Todo' }, { id: 'o2', name: 'In Progress' }] } } } } })
+            if (q.includes('addProjectV2ItemById')) return json({ data: { addProjectV2ItemById: { item: { id: 'I' } } } })
+            return json({ data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: 'I' } } } })
+        }
+        let m = /^\/orgs\/UAMS-Web\/repos\?type=all&per_page=100&page=(\d+)$/.exec(path)
+        if (m) return json(m[1] === '1' ? Object.values(repos).map((r) => r.meta) : [])
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/contents\/composer\.json/.exec(path)
+        if (m) return repos[m[1]].composer === undefined ? json({}, 404) : json({ content: b64(repos[m[1]].composer) })
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/git\/ref\/heads\//.exec(path)
+        if (m) return json(null, repos[m[1]].branch ? 200 : 404)
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/pulls\?/.exec(path)
+        if (m) return json(repos[m[1]].pulls ?? [])
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/issues\?state=open&per_page=100&page=(\d+)$/.exec(path)
+        if (m) return json(m[2] === '1' ? repos[m[1]].issues ?? [] : [])
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/issues$/.exec(path)
+        if (m && method === 'POST') return json({ number: 7, node_id: 'N' }, 201)
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/pulls$/.exec(path)
+        if (m && method === 'POST') return json({ number: 8 }, 201)
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/issues\/8\/assignees$/.exec(path)
+        if (m && method === 'POST') return json({}, 201)
+        throw new Error(`unrouted ${method} ${path}`)
+    }
+    const warnings = []
+    return { fetch, log, sleeps, sleep: async (ms) => sleeps.push(ms), warnings, warn: (m) => warnings.push(m) }
+}
+
+const repo = (name, composer, extra = {}) => ({ meta: { full_name: `UAMS-Web/${name}`, name, default_branch: 'main', archived: false, disabled: false }, composer, ...extra })
+const options = (over = {}) => ({
+    env: { GH_TOKEN: 't' }, pkg: PKG, tag: 'v0.4.2', prerelease: 'false', org: 'UAMS-Web', self: 'UAMS-Web/aether-people', project: 1,
+    issueOnly: '', dryRun: false, packagistMinutes: 1, releaseUrl: 'https://github.com/UAMS-Web/aether-people/releases/tag/v0.4.2', ...over,
+})
+const fleet = () => ({
+    'UAMS-Web/aether-people': repo('aether-people', { name: PKG }),
+    'UAMS-Web/aether-seo': repo('aether-seo', { require: { [PKG]: '^0.4.1' }, config: { platform: { php: '8.3.0' } } }),
+    'UAMS-Web/aether-lms': repo('aether-lms', { 'require-dev': { [PKG]: '>=0.4.1 <1.0.0' } }),
+    'UAMS-Web/aether-sso': repo('aether-sso', { require: { [PKG]: '^0.4.2' } }),
+    'UAMS-Web/aether-bynder': repo('aether-bynder', { require: { 'other/package': '^1.0' } }),
+    'UAMS-Web/uams-statamic': repo('uams-statamic', { require: { [PKG]: '0.4.1' } }),
+    'UAMS-Web/aether-bare': repo('aether-bare', undefined),
+    'UAMS-Web/aether-gone': { ...repo('aether-gone', { require: { [PKG]: '^0.4.1' } }), meta: { full_name: 'UAMS-Web/aether-gone', name: 'aether-gone', default_branch: 'main', archived: true, disabled: false } },
+})
+
+test('a dry run lists every consumer with its old and new constraint, and writes nothing', async () => {
+    const api = stand({ repos: fleet() })
+    const result = await plan(options({ dryRun: true, issueOnly: 'uams-statamic' }), api)
+    assert.deepEqual(api.log, [])
+    assert.deepEqual(result.matrix, { include: [] })
+    const by = Object.fromEntries(result.rows.map((r) => [r.repository, r]))
+    assert.deepEqual(Object.keys(by).sort(), ['UAMS-Web/aether-lms', 'UAMS-Web/aether-seo', 'UAMS-Web/aether-sso', 'UAMS-Web/uams-statamic'])
+    assert.equal(by['UAMS-Web/aether-seo'].from, '^0.4.1')
+    assert.equal(by['UAMS-Web/aether-seo'].to, '^0.4.2')
+    assert.equal(by['UAMS-Web/aether-lms'].to, '>=0.4.2 <1.0.0')
+    assert.equal(by['UAMS-Web/aether-lms'].section, 'require-dev')
+    assert.match(by['UAMS-Web/aether-sso'].action, /^skipped: .*already at or above/)
+    assert.match(by['UAMS-Web/uams-statamic'].action, /^would file an issue only: .*issue-only list/)
+    assert.match(by['UAMS-Web/aether-seo'].action, /^would file an issue and open a pull request/)
+})
+
+test('a planted pre-release produces nothing, and does not even read Packagist', async () => {
+    const api = stand({ repos: fleet() })
+    for (const [tag, flag] of [['v0.5.0-beta.1', 'false'], ['v0.4.2', 'true']]) {
+        const result = await plan(options({ tag, prerelease: flag }), api)
+        assert.deepEqual(result, { rows: [], matrix: { include: [] }, skipped: `${tag} is a pre-release; nothing is filed` })
+    }
+    assert.deepEqual(api.log, [])
+    assert.equal(api.packagistCalls, undefined)
+})
+
+test('a live plan files the issue-only issue and queues the rest with their PHP', async () => {
+    const api = stand({ repos: fleet() })
+    const result = await plan(options({ issueOnly: 'UAMS-Web/uams-statamic' }), api)
+    assert.deepEqual(result.matrix.include.map((e) => [e.repository, e.php, e.from, e.to]), [
+        ['UAMS-Web/aether-seo', '8.3', '^0.4.1', '^0.4.2'],
+        ['UAMS-Web/aether-lms', '8.4', '>=0.4.1 <1.0.0', '>=0.4.2 <1.0.0'],
+    ])
+    const posts = api.log.filter((e) => e.path.endsWith('/issues'))
+    assert.equal(posts.length, 1)
+    assert.match(posts[0].path, /uams-statamic/)
+    assert.deepEqual([posts[0].body.labels, posts[0].body.type, posts[0].body.assignees], [['afk'], 'Task', undefined])
+    assert.equal(api.log.filter((e) => e.path === '/graphql').length, 3)
+    assert.ok(!api.log.some((e) => /merge/.test(e.path)))
+})
+
+test('a second run changes nothing: an existing branch, pull request or open issue is skipped', async () => {
+    const fl = fleet()
+    fl['UAMS-Web/aether-seo'].branch = true
+    fl['UAMS-Web/aether-lms'].pulls = [{ number: 3 }]
+    fl['UAMS-Web/uams-statamic'].issues = [{ number: 5, title: issueTitle(PKG, 'v0.4.2') }]
+    const api = stand({ repos: fl })
+    const result = await plan(options({ issueOnly: 'uams-statamic' }), api)
+    assert.deepEqual(api.log, [])
+    assert.deepEqual(result.matrix, { include: [] })
+    assert.deepEqual(result.rows.map((r) => r.action.split(':')[0]), ['skipped', 'skipped', 'skipped', 'skipped'])
+})
+
+test('Packagist is polled until it lists the release, and the failure says what to check', async () => {
+    const api = stand({ repos: {}, packagistMisses: 2 })
+    assert.equal(await waitForPackagist(PKG, 'v0.4.2', { fetch: api.fetch, sleep: api.sleep, minutes: 5 }), 3)
+    assert.deepEqual(api.sleeps, [30_000, 30_000])
+    const never = stand({ repos: {}, packagistMisses: 99 })
+    await assert.rejects(waitForPackagist(PKG, 'v0.4.2', { fetch: never.fetch, sleep: never.sleep, minutes: 2 }), /does not list uams-web\/aether-people 0\.4\.2 after 2 minutes/)
+})
+
+// ---------------------------------------------------------------- apply
+
+/** A checked-out consumer in a scratch directory, with `composer` and `git` stood in for. */
+function consumerDir({ lock, composer, patches = false }) {
+    const dir = mkdtempSync(join(tmpdir(), 'release-bump-'))
+    writeFileSync(join(dir, 'composer.json'), composer)
+    if (lock) writeFileSync(join(dir, 'composer.lock'), JSON.stringify(lock))
+    if (patches) writeFileSync(join(dir, 'patches.lock.json'), '{}')
+    return dir
+}
+const COMPOSER = '{\n    "require": {\n        "uams-web/aether-people": "^0.4.1"\n    }\n}\n'
+const ENTRY = { repository: 'UAMS-Web/aether-seo', base: 'main', php: '8.4', from: '^0.4.1', to: '^0.4.2', crossing: '' }
+const LOCK_BEFORE = pkgs([PKG, '0.4.1', { 'uams-web/shared': '^1.0' }], ['uams-web/shared', '1.0.0'], ['laravel/framework', '12.0.0'])
+
+/** `composer update` stand-in: writes `lockAfter` to the checkout, or throws. */
+function tools(dir, { lockAfter, fail }) {
+    const calls = []
+    return {
+        calls,
+        exec(cmd, args, opts) {
+            calls.push([cmd, ...args].join(' '))
+            if (cmd === 'composer') {
+                if (fail) throw Object.assign(new Error('failed'), { stderr: `${fail}\n` })
+                writeFileSync(join(dir, 'composer.lock'), JSON.stringify(lockAfter))
+            }
+            return ''
+        },
+    }
+}
+
+async function runApply({ lockAfter, fail, patches, lock = LOCK_BEFORE, over = {}, repos }) {
+    const dir = consumerDir({ lock, composer: COMPOSER, patches })
+    const api = stand({ repos: repos ?? { 'UAMS-Web/aether-seo': repo('aether-seo', {}) } })
+    const t = tools(dir, { lockAfter, fail })
+    const result = await apply({ ...options(over), consumer: ENTRY, dir, assignee: 'joshdaugherty', gitName: 'bot', gitEmail: 'bot@example.test' }, { ...api, exec: t.exec })
+    return { result, api, t, dir }
+}
+
+test('a clean update commits, pushes, files the issue and opens a ready pull request that closes it', async () => {
+    const after = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.0.0'])
+    const { result, api, t, dir } = await runApply({ lockAfter: after })
+    assert.deepEqual(result, { outcome: 'pull-request', issue: 7, pullRequest: 8 })
+    assert.equal(readFileSync(join(dir, 'composer.json'), 'utf8'), COMPOSER.replace('^0.4.1', '^0.4.2'))
+    assert.match(t.calls[0], /^composer update uams-web\/aether-people --with-dependencies .*--no-install/)
+    assert.ok(t.calls.some((c) => c === 'git checkout -b bump/uams-web/aether-people-0.4.2'))
+    assert.ok(t.calls.some((c) => c === 'git add composer.json composer.lock'))
+    assert.ok(t.calls.some((c) => /^git .*commit -m build: move `uams-web\/aether-people` to 0\.4\.2 -m Closes #7\.$/.test(c)))
+    assert.ok(t.calls.some((c) => c === 'git push origin bump/uams-web/aether-people-0.4.2'))
+    const pr = api.log.find((e) => e.path.endsWith('/pulls'))
+    assert.deepEqual([pr.body.draft, pr.body.head, pr.body.base], [false, 'bump/uams-web/aether-people-0.4.2', 'main'])
+    assert.match(pr.body.body, /^Closes #7\.$/m)
+    assert.match(pr.body.body, /`uams-web\/shared`: 1\.0\.0 to 1\.1\.0/)
+    assert.ok(api.log.some((e) => e.path.endsWith('/issues/8/assignees')))
+    assert.ok(!api.log.some((e) => /merge/.test(e.path)))
+})
+
+test('an update that moves another package gets an issue and no pull request, and the checkout is restored', async () => {
+    const after = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.1.0'])
+    const { result, api, t, dir } = await runApply({ lockAfter: after })
+    assert.equal(result.outcome, 'issue-only')
+    assert.match(result.reason, /`laravel\/framework`/)
+    assert.ok(!api.log.some((e) => e.path.endsWith('/pulls')))
+    assert.ok(!t.calls.some((c) => c.startsWith('git ')))
+    assert.equal(readFileSync(join(dir, 'composer.json'), 'utf8'), COMPOSER)
+    const issue = api.log.find((e) => e.path.endsWith('/issues'))
+    assert.match(issue.body.body, /A pull request was not opened: the update would also move `laravel\/framework`/)
+    assert.equal(api.log.filter((e) => e.path === '/graphql').length, 3)
+})
+
+test('a composer failure, a missing lock and a patches lock each end in an issue and no pull request', async () => {
+    const failed = await runApply({ fail: 'Your requirements could not be resolved to an installable set of packages.' })
+    assert.equal(failed.result.outcome, 'issue-only')
+    assert.match(failed.result.reason, /composer update uams-web\/aether-people` failed: .*could not be resolved/)
+    assert.equal(readFileSync(join(failed.dir, 'composer.json'), 'utf8'), COMPOSER)
+    const noLock = await runApply({ lock: null, lockAfter: LOCK_BEFORE })
+    assert.match(noLock.result.reason, /no `composer\.lock`/)
+    const patched = await runApply({ patches: true, lockAfter: LOCK_BEFORE })
+    assert.match(patched.result.reason, /patches\.lock\.json/)
+    for (const r of [failed, noLock, patched]) {
+        assert.equal(r.result.outcome, 'issue-only')
+        assert.ok(!r.api.log.some((e) => e.path.endsWith('/pulls')))
+    }
+})
+
+test('an update that leaves the package below the release is an issue', async () => {
+    const stuck = pkgs([PKG, '0.4.1'], ['uams-web/shared', '1.0.0'], ['laravel/framework', '12.0.0'])
+    const { result } = await runApply({ lockAfter: { ...stuck, packages: [...stuck.packages].map((p) => (p.name === 'uams-web/shared' ? { ...p, version: '1.0.1' } : p)) } })
+    assert.equal(result.outcome, 'issue-only')
+    assert.match(result.reason, /resolves `uams-web\/aether-people` to 0\.4\.1, not 0\.4\.2/)
+})
+
+test('a branch or open pull request that appeared since the plan is left alone', async () => {
+    const seo = repo('aether-seo', {}, { branch: true })
+    const { result, api, t } = await runApply({ lockAfter: LOCK_BEFORE, repos: { 'UAMS-Web/aether-seo': seo } })
+    assert.deepEqual(result, { outcome: 'skipped', reason: 'the branch or an open pull request already exists' })
+    assert.deepEqual(api.log, [])
+    assert.deepEqual(t.calls, [])
+})
+
+test('an issue that already exists is reused, not filed twice', async () => {
+    const after = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.0.0'])
+    const seo = repo('aether-seo', {}, { issues: [{ number: 41, title: issueTitle(PKG, 'v0.4.2') }] })
+    const { result, api } = await runApply({ lockAfter: after, repos: { 'UAMS-Web/aether-seo': seo } })
+    assert.deepEqual(result, { outcome: 'pull-request', issue: 41, pullRequest: 8 })
+    assert.ok(!api.log.some((e) => e.path.endsWith('/issues')))
+    assert.match(api.log.find((e) => e.path.endsWith('/pulls')).body.body, /^Closes #41\.$/m)
+})
+
+test('a board failure is a warning, never a lost pull request', async () => {
+    const after = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.0.0'])
+    const dir = consumerDir({ lock: LOCK_BEFORE, composer: COMPOSER })
+    const api = stand({ repos: { 'UAMS-Web/aether-seo': repo('aether-seo', {}) } })
+    const fetch = (url, init) => (url.endsWith('/graphql') ? Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ errors: [{ message: 'no scope' }] }) }) : api.fetch(url, init))
+    const t = tools(dir, { lockAfter: after })
+    const result = await apply({ ...options(), consumer: ENTRY, dir, assignee: '', gitName: 'b', gitEmail: 'b@e.test' }, { ...api, fetch, exec: t.exec })
+    assert.equal(result.outcome, 'pull-request')
+    assert.equal(api.warnings.length, 1)
+    assert.match(api.warnings[0], /not placed on project 1/)
+})
+
+// ---------------------------------------------------------------- the workflow
+
+test('the workflow is callable, has no event trigger of its own, and names no secret', () => {
+    assert.match(workflow, /^on:\n {2}workflow_call:/m)
+    assert.doesNotMatch(workflow, /^ {2}(release|push|pull_request|schedule):/m)
+    assert.match(workflow, /^permissions: \{\}$/m)
+    assert.doesNotMatch(workflow, /secrets\.[A-Z]/)
+    assert.match(workflow, /private-key: \$\{\{ secrets\[inputs\.app-private-key-secret\] \}\}/)
+    assert.match(workflow, /app-id: \$\{\{ vars\[inputs\.app-id-variable\] \}\}/)
+})
+
+test('both jobs mint a token with the App action and the second does not run for a dry run or an empty plan', () => {
+    assert.equal((workflow.match(/uses: actions\/create-github-app-token@v3/g) ?? []).length, 2)
+    const bump = workflow.slice(workflow.indexOf('\n  bump:'))
+    assert.match(bump, /if: vars\.RUN_REMOTE_CI != 'false' && !inputs\.dry-run && fromJSON\(needs\.plan\.outputs\.matrix\)\.include\[0\] != null/)
+    assert.match(bump, /fail-fast: false/)
+})
+
+test('every input the ticket names exists, and nothing in the workflow merges', () => {
+    for (const name of ['package', 'release-tag', 'app-id-variable', 'app-private-key-secret', 'issue-only-repositories', 'dry-run', 'project-number', 'packagist-wait-minutes', 'pull-request-assignee']) {
+        assert.match(workflow, new RegExp(`^ {6}${name}:$`, 'm'), name)
+    }
+    assert.doesNotMatch(workflow + readFileSync(join(root, '.github', 'actions', 'release-bump', 'release-bump.mjs'), 'utf8'), /gh pr merge|\/merge['"`]|auto_merge|enableAutoMerge|enablePullRequestAutoMerge/)
+})
+
+test('a pre-release is skipped by the plan, whatever the caller does with the event', () => {
+    assert.match(workflow, /prerelease: \$\{\{ github\.event\.release\.prerelease \|\| 'false' \}\}/)
+})
