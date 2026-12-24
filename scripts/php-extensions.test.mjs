@@ -44,8 +44,8 @@ describe('the Windows proof of the extensions input (#206)', () => {
         assert.deepEqual(drift(proof, chain), [])
     })
 
-    it('control: the chain carries the step in the eleven jobs that run the setup action', () => {
-        assert.equal(steps(chain, STEP).length, 11)
+    it('control: the chain carries the step in the twelve jobs that run the setup action', () => {
+        assert.equal(steps(chain, STEP).length, 12)
     })
 
     it('control: a proof step with the failure mode removed is reported', () => {

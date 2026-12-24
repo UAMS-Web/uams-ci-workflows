@@ -59,6 +59,11 @@ name: CI chain
 # `npm run test:browser`), which starts whatever server its tests need. A failing command fails the chain only for a caller that
 # turned the job on; for any other the job is skipped, which `result` accepts.
 #
+# `compatibility-highest` is another optional job, off unless the caller sets `compatibility-highest: true` (UAMS-Web/uams-claude-skills#1306).
+# It raises `statamic/cms` and its dependencies to the newest versions the caller's constraint allows, in the runner only, then runs
+# `composer stan` and `composer test`, so a change in a newer `statamic/cms` release fails here before a host finds it. A caller that
+# requires the dev-only `uams-web/patches-statamic-cms` has it dropped first, since a host never installs it; a caller that does not is left as it is.
+#
 # Three more optional jobs serve a WordPress plugin (UAMS-Web/uams-claude-skills#607): `floor-lint` (inputs
 # `floor-lint-php` and `floor-lint-command`), `download-archive` (`download-archive-command`) and `phpcs`
 # (`phpcs-command`). Each is off until its boolean input is `true` and Linux only. A plugin caller passes
@@ -356,6 +361,10 @@ on:
         description: The command the browser-tests job runs once Chromium is installed. It must start whatever server the tests need, such as through Playwright's webServer setting.
         type: string
         default: npm run test:browser
+      compatibility-highest:
+        description: Run the compatibility-highest job, which raises statamic/cms and its dependencies to the newest versions the caller's constraint allows in the runner, then runs composer stan and composer test (UAMS-Web/uams-claude-skills#1306). A caller that requires the dev-only uams-web/patches-statamic-cms has it dropped first. Off by default, so no caller changes until it asks.
+        type: boolean
+        default: false
       mutation-smoke:
         description: Run the mutation-smoke job, which runs mutation-smoke-command with PCOV loaded.
         type: boolean
@@ -1205,6 +1214,82 @@ jobs:
           COMMAND: ${{ inputs.browser-tests-command }}
         run: bash -c "$COMMAND"
 
+  compatibility-highest:
+    name: Compatibility highest statamic/cms (${{ matrix.os }})
+    if: inputs.compatibility-highest
+    needs: [rector, phpstan]
+    # Legs: Linux only. The guard step reads `composer.json` and `patches.json` with `php -r`, and the job answers one question about the newest release, which one platform settles.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(contains(format(' {0} ', inputs.all-platform-jobs), ' compatibility-highest ') && '["ubuntu-latest","windows-latest","macos-latest"]' || contains(format(' {0} ', inputs.windows-jobs), ' compatibility-highest ') && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Compatibility highest needs a Linux leg
+        if: matrix.os != 'ubuntu-latest'
+        run: |
+          echo "::error::the compatibility-highest job runs on Linux only; keep it off Windows and macOS (all-platform-jobs, windows-jobs)"
+          exit 1
+      - uses: actions/checkout@v7
+      - name: Read the PHP pin
+        id: php
+        shell: bash
+        run: |
+          pin=""
+          if [ -f composer.json ]; then pin=$(jq -r '.config.platform.php // empty' composer.json); fi
+          if [ -z "$pin" ]; then
+            echo "pinned=none" >> "$GITHUB_OUTPUT"
+            echo "minor=8.4" >> "$GITHUB_OUTPUT"
+            echo "No config.platform.php in composer.json; installing the default PHP 8.4."
+          else
+            # The whole value must be a version: a prefix match let `8.4.x` through, and a newline in the pin wrote extra lines to GITHUB_OUTPUT.
+            if ! [[ "$pin" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)*$ ]]; then echo "::error::config.platform.php is '$pin', which is not a version of the form major.minor or major.minor.patch"; exit 1; fi
+            minor=$(printf '%s' "$pin" | grep -oE '^[0-9]+\.[0-9]+')
+            echo "pinned=$pin" >> "$GITHUB_OUTPUT"
+            echo "minor=$minor" >> "$GITHUB_OUTPUT"
+            echo "config.platform.php is $pin; installing PHP $minor."
+          fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
+      - uses: ./.github/actions/setup
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+
+      # An add-on that requires the dev-only `uams-web/patches-statamic-cms` is held at the locked `statamic/cms`, because that
+      # package requires the exact release its patches fit. A host never installs it (it is `require-dev`, and `patches.json` is
+      # read from the root package only), so this step drops it and its `statamic/cms` patches, and locks the rest again, before
+      # raising: what remains is what a host runs. Where the package is not required, the step changes nothing and says so.
+      - name: Drop the dev-only statamic/cms patches that pin the locked release
+        run: |
+          if ! php -r '$c = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR); exit(isset($c["require-dev"]["uams-web/patches-statamic-cms"]) ? 0 : 1);'; then
+            echo "uams-web/patches-statamic-cms is not required; nothing to drop."
+            exit 0
+          fi
+          php -r '$f = "patches.json"; $d = json_decode(file_get_contents($f), true, 512, JSON_THROW_ON_ERROR); unset($d["patches"]["statamic/cms"]); file_put_contents($f, json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n");'
+          composer remove --dev uams-web/patches-statamic-cms --no-update --no-interaction
+          composer patches-relock --no-interaction
+
+      # The update rewrites `composer.lock` in the runner only. Only the `statamic/cms` dependency closure is raised; the dev tooling stays locked.
+      - name: Raise statamic/cms and its dependencies to their newest allowed versions
+        run: composer update statamic/cms --with-all-dependencies --no-interaction --no-progress
+
+      - name: Show the resolved statamic/cms
+        run: composer show statamic/cms | grep -E '^(name|versions)'
+
+      - run: composer stan
+      - run: composer test
+
   mutation-smoke:
     name: Mutation tooling smoke (${{ matrix.os }})
     if: inputs.mutation-smoke
@@ -1748,7 +1833,7 @@ jobs:
   # file; scripts/check-templates.mjs in UAMS-Web/uams-claude-skills checks it.
   result:
     name: Chain result
-    needs: [composer-validate, synced-files, no-emoji, aggregate-needs, pint, rector, phpstan, mutation, pest, encoding-guard, vitest, vite-build, mutation-smoke, floor-lint, download-archive, phpcs, guard, dev-lint, changed-tests, integration, integration-floor, browser-tests]
+    needs: [composer-validate, synced-files, no-emoji, aggregate-needs, pint, rector, phpstan, mutation, pest, encoding-guard, vitest, vite-build, mutation-smoke, floor-lint, download-archive, phpcs, guard, dev-lint, changed-tests, integration, integration-floor, browser-tests, compatibility-highest]
     if: always()
     # Legs: Linux only. It reads job results with jq.
     runs-on: ubuntu-latest
@@ -1762,7 +1847,7 @@ jobs:
       - name: Every needed job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SWITCHED_OFF: ${{ format('{0}{1}{2}{3}{4}{5}{6}{7}{8}{9}{10}{11}{12}{13}{14}', !inputs.pest && 'pest ' || '', !inputs.encoding-guard && 'encoding-guard ' || '', !inputs.vitest && 'vitest ' || '', !inputs.vite-build && 'vite-build ' || '', !inputs.mutation-smoke && 'mutation-smoke ' || '', !inputs.floor-lint && 'floor-lint ' || '', !inputs.download-archive && 'download-archive ' || '', !inputs.phpcs && 'phpcs ' || '', !inputs.guard && 'guard ' || '', !inputs.dev-lint && 'dev-lint ' || '', !inputs.changed-tests && 'changed-tests ' || '', !inputs.integration && 'integration integration-floor ' || '', (!inputs.mutate && !inputs.mutate-ignore) && 'mutation ' || '', !inputs.php-checks && 'composer-validate pint rector phpstan ' || '', !inputs.browser-tests && 'browser-tests ' || '') }}
+          SWITCHED_OFF: ${{ format('{0}{1}{2}{3}{4}{5}{6}{7}{8}{9}{10}{11}{12}{13}{14}{15}', !inputs.pest && 'pest ' || '', !inputs.encoding-guard && 'encoding-guard ' || '', !inputs.vitest && 'vitest ' || '', !inputs.vite-build && 'vite-build ' || '', !inputs.mutation-smoke && 'mutation-smoke ' || '', !inputs.floor-lint && 'floor-lint ' || '', !inputs.download-archive && 'download-archive ' || '', !inputs.phpcs && 'phpcs ' || '', !inputs.guard && 'guard ' || '', !inputs.dev-lint && 'dev-lint ' || '', !inputs.changed-tests && 'changed-tests ' || '', !inputs.integration && 'integration integration-floor ' || '', (!inputs.mutate && !inputs.mutate-ignore) && 'mutation ' || '', !inputs.php-checks && 'composer-validate pint rector phpstan ' || '', !inputs.browser-tests && 'browser-tests ' || '', !inputs.compatibility-highest && 'compatibility-highest ' || '') }}
           PHP_CHECKS: ${{ inputs.php-checks }}
         run: |
           results=$(echo "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"')
