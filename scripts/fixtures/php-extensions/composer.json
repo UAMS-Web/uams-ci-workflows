@@ -1,0 +1,9 @@
+{
+    "name": "fixture/php-extensions",
+    "description": "A package whose dependencies need ext-gd and ext-zip, the shape of the add-ons that hit UAMS-Web/uams-ci-workflows#206. Read by .github/workflows/php-extensions.yml.",
+    "require": {
+        "php": ">=8.2",
+        "ext-gd": "*",
+        "ext-zip": "*"
+    }
+}

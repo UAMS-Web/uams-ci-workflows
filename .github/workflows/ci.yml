@@ -64,6 +64,10 @@ name: CI chain
 # plain job in the caller beside the call, listed in the `needs:` of its `CI` job. That job can stand the environment up
 # with the same composite action the `integration` and `mutate` jobs use.
 #
+# `extensions` installs PHP extensions a locked package needs (UAMS-Web/uams-claude-skills#1299). setup-php reads no extension
+# from composer.json, so a caller names them, comma-separated as setup-php does, and each job that runs the caller's setup action
+# first installs them with setup-php on every OS, and fails if one cannot be installed. An empty value adds no step.
+#
 # `integration: true` runs a caller's Integration suite at two points, each from its own locked Composer setup
 # (UAMS-Web/uams-claude-skills#1286). The `integration` job runs the repository's setup action, stands WordPress up from
 # `tests/Integration` with `.github/actions/wordpress-integration` of this repository, and runs `composer test:integration`.
@@ -319,6 +323,10 @@ on:
         description: Run composer-validate, pint, rector and phpstan, and set up PHP in vite-build. Pass false in a repository with no PHP, such as a JavaScript package (UAMS-Web/uams-ci-workflows#165), together with pest, mutate, changed-tests and integration false, since those jobs need the PHP ones and a skipped job whose input is on fails the chain. vitest and vite-build then run without them.
         type: boolean
         default: true
+      extensions:
+        description: PHP extensions to install on every OS before the caller's setup action runs `composer install`, comma-separated as shivammathur/setup-php names them, such as gd, zip (UAMS-Web/uams-claude-skills#1299). Needed when a locked package requires an extension the runner's PHP lacks, which the Windows leg most often does; setup-php reads no extension from composer.json. The install fails the job when an extension cannot be installed. The default, empty, adds none and every job runs as before.
+        type: string
+        default: ''
       vitest:
         description: Run the vitest job, which runs vitest-command after npm ci.
         type: boolean
@@ -605,6 +613,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}
@@ -649,6 +666,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}
@@ -693,6 +719,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}
@@ -823,6 +858,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}
@@ -907,6 +951,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}
@@ -1003,6 +1056,15 @@ jobs:
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
         if: inputs.php-checks
+      - name: Install the declared PHP extensions
+        if: inputs.php-checks && inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         if: inputs.php-checks
         with:
@@ -1069,6 +1131,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}
@@ -1190,6 +1261,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}
@@ -1399,6 +1479,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: steps.event.outputs.compare == 'true' && inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - if: steps.event.outputs.compare == 'true'
         uses: ./.github/actions/setup
         with:
@@ -1467,6 +1556,15 @@ jobs:
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "config.platform.php is $pin; installing PHP $minor."
           fi
+      - name: Install the declared PHP extensions
+        if: inputs.extensions != ''
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: ${{ steps.php.outputs.minor }}
+          coverage: none
+          extensions: ${{ inputs.extensions }}
       - uses: ./.github/actions/setup
         with:
           php-version: ${{ steps.php.outputs.minor }}

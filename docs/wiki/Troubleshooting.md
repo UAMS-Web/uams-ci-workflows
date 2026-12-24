@@ -1,6 +1,7 @@
 One entry per error a run prints. Each heading names what the reader sees; the exact log line is under it.
 
 - [The PHP pin is not a version](#the-php-pin-is-not-a-version)
+- [Composer install says a package requires an extension that is missing](#composer-install-says-a-package-requires-an-extension-that-is-missing)
 - [A job is on but its command is empty](#a-job-is-on-but-its-command-is-empty)
 - [Chain result names a job that reported skipped](#chain-result-names-a-job-that-reported-skipped)
 - [PCOV is not loaded](#pcov-is-not-loaded)
@@ -27,6 +28,18 @@ config.platform.php is '<pin>', which is not a version of the form major.minor o
 **Cause:** the caller's `composer.json` sets `config.platform.php` to something other than a plain version, such as `8.4.x` or `^8.3`. The whole value must be a version.
 
 **Fix:** set it to a version, for example `"8.4.0"`, or remove it to run on PHP 8.4. See [Jobs](Jobs.md#php-version).
+
+## Composer install says a package requires an extension that is missing
+
+```
+Your requirements could not be resolved to an installable set of packages.
+  Problem 1
+    - phpoffice/phpspreadsheet 5.13.0 requires ext-gd * -> it is missing from your system. Install or enable PHP's gd extension.
+```
+
+**Cause:** the runner's PHP lacks an extension a locked package requires. The Windows runner most often lacks `gd` and `zip`. `shivammathur/setup-php` installs none of them from `composer.json`.
+
+**Fix:** pass the extensions the lock needs, such as `extensions: gd, zip`, and pin a release that has the input. See [Inputs](Inputs.md#php-extensions).
 
 ## A job is on but its command is empty
 

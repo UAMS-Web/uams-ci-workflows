@@ -1,0 +1,61 @@
+name: PHP extensions
+
+# Proves the `extensions` input of `ci.yml` (UAMS-Web/uams-ci-workflows#206) on Windows, where the runner's PHP lacks `gd`
+# and `zip`. The fixture requires both. Each leg installs PHP with the same step the chain runs before a caller's setup
+# action, then runs `composer install` in the fixture:
+#
+# - `control` declares nothing and must FAIL the install, which shows the runner lacks the extensions and the fixture can
+#   tell the two cases apart. A control that passes fails the job, since the declared leg would then prove nothing.
+# - `declared` passes `gd, zip` and must pass the install with both extensions loaded.
+#
+# `scripts/php-extensions.test.mjs` fails when this step stops matching the one in `ci.yml`.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/php-extensions.yml'
+      - 'scripts/fixtures/php-extensions/**'
+      - 'scripts/php-extensions.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows (${{ matrix.leg }})
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [control, declared]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the declared PHP extensions
+        uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: '8.4'
+          coverage: none
+          extensions: ${{ matrix.leg == 'declared' && 'gd, zip' || '' }}
+      - name: Composer install in the fixture
+        id: install
+        continue-on-error: true
+        shell: bash
+        working-directory: scripts/fixtures/php-extensions
+        run: composer install --no-interaction --no-progress
+      - name: Check the leg did what it must
+        shell: bash
+        env:
+          LEG: ${{ matrix.leg }}
+          OUTCOME: ${{ steps.install.outcome }}
+        run: |
+          php -m | tr -d '\015' | grep -ixE 'gd|zip' || true
+          if [ "$LEG" = declared ]; then
+            [ "$OUTCOME" = success ] || { echo "::error::composer install failed although gd and zip were declared"; exit 1; }
+            for ext in gd zip; do php -m | tr -d '\015' | grep -ix "$ext" >/dev/null || { echo "::error::$ext is not loaded after it was declared"; exit 1; }; done
+          else
+            [ "$OUTCOME" = failure ] || { echo "::error::composer install passed with nothing declared, so the runner already has gd and zip and this fixture proves nothing"; exit 1; }
+          fi
