@@ -78,3 +78,17 @@ export const greet = (name) => 'hi ' + name
 ```
 
 The text after the colon is the reason. StrykerJS records an annotation with no text after it, or with no colon, as `Ignored using a comment`, and the job treats that as no reason.
+
+## Callers whose `engines` require a newer npm
+
+`vitest`, `vite-build`, `browser-tests` and `js-mutation` run `npm ci` on the npm that the runner's Node 22 ships, which was 10.9.9 on 2026-12-24. A repository whose `package.json` `engines` require npm 11 or newer fails there:
+
+```text
+npm error code EBADENGINE
+npm error notsup Required: {"npm":">=11.10.0"}
+npm error notsup Actual:   {"npm":"10.9.9","node":"v22.24.0"}
+```
+
+Pass `npm-version` in the caller, such as `npm-version: ^11.10.0`. The chain does not read `engines.npm` itself, because a range like `>=11.10.0` has no ceiling and would install whatever npm is newest, a version the repository may never have run on.
+
+A `browser-tests` caller whose tests draw a map or canvas with WebGL also sets `launchOptions: { args: ['--enable-unsafe-swiftshader'] }` in its Playwright configuration, since headless Chromium draws WebGL in software only when asked to. The job passes no browser flags of its own.
