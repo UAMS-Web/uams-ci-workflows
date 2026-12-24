@@ -1,0 +1,66 @@
+`release-bump.yml` moves every consumer of an organization Composer package to a new release of it. When the package publishes a release, the workflow waits for Packagist to list the version, finds every non-archived repository of the organization whose default-branch `composer.json` requires the package, and files an issue and opens a pull request in each. It never merges.
+
+It was added after `v0.36.0`.
+
+## Before adding the caller
+
+The workflow mints an installation token of the organization GitHub App with `actions/create-github-app-token`, because a pull request opened with the default token does not run CI. The App is created by a person (UAMS-Web/uams-claude-skills#1311). It needs **Contents**, **Issues** and **Pull requests** write on the consumers, and **Projects** write on the organization.
+
+Store the App's id as an organization variable named `RELEASE_BUMP_APP_ID` and its private key as an organization secret named `RELEASE_BUMP_APP_PRIVATE_KEY`, or pass other names in `app-id-variable` and `app-private-key-secret`. The caller passes `secrets: inherit`, so no key is named in a caller.
+
+## The caller
+
+Put it in the package's own repository.
+
+```yaml
+name: Release bump
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  release-bump:
+    uses: UAMS-Web/uams-ci-workflows/.github/workflows/release-bump.yml@<tag>
+    secrets: inherit
+    with:
+      issue-only-repositories: uams-statamic
+```
+
+A pre-release files nothing. `package` defaults to `uams-web/<repository name>`.
+
+## What each consumer gets
+
+The constraint is rewritten to the release:
+
+| Constraint | Becomes |
+| --- | --- |
+| `>=0.4.1 <1.0.0` | `>=0.4.2 <1.0.0` (the floor moves) |
+| `^0.4.1` | `^0.4.2` |
+| `0.4.1` | `0.4.2` |
+| `^0.4.1`, release `0.5.0` | `^0.5.0`, and the issue says the move crosses a minor |
+| at or above the release already | nothing is filed |
+
+Then `composer update <package> --with-dependencies --no-install` runs on a runner with the consumer's PHP (`config.platform.php`, else 8.4). The lock may move only that package and the packages it requires. When it moves anything else, the issue says which packages, and no pull request is opened. The same holds for a constraint of a shape the table does not cover, a consumer with no `composer.lock`, a failed update, and a consumer that carries `patches.lock.json`, whose relock this workflow does not do.
+
+Each issue is of type Task, carries the `afk` label, and goes on the organization project as `Todo` (`In Progress` once its pull request is open). The pull request is opened ready from `bump/<package>-<version>` and closes the issue.
+
+A second run does nothing in a repository that already has the branch or an open pull request for the version, and does not file an issue that is already open.
+
+## Inputs
+
+| Name | Meaning |
+| --- | --- |
+| `package` | The Composer package name. Empty reads `uams-web/<repository name>`. |
+| `release-tag` | The release tag. Empty reads the tag of the `release` event. |
+| `app-id-variable` | The name of the variable that holds the App's id. Default `RELEASE_BUMP_APP_ID`. |
+| `app-private-key-secret` | The name of the secret that holds the App's key. Default `RELEASE_BUMP_APP_PRIVATE_KEY`. |
+| `issue-only-repositories` | Repositories that get an issue and never a pull request, by name or full name. |
+| `dry-run` | `true` prints what would be filed and opened in the job summary, and writes nothing. |
+| `project-number` | The organization project the issues are added to. Default `1`. |
+| `packagist-wait-minutes` | Minutes to wait for Packagist before the run fails. Default `10`. |
+| `pull-request-assignee` | The login assigned to each pull request. Empty assigns nobody. |
+
+## Checking a release before it matters
+
+Run the workflow with `dry-run: true` against a published release. The job summary lists every consumer with its old and new constraint and what would be done. A release that is a pre-release produces an empty list.

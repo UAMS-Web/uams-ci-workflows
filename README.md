@@ -7,6 +7,7 @@ Shared reusable GitHub Actions workflows for UAMS-Web repositories
 - `.github/workflows/pr-body-checks.yml`: the `Attribution footer` and `Closing keywords` checks on a pull-request body.
 - `.github/workflows/codeql.yml`: CodeQL analysis that leaves named paths out, which default setup cannot do.
 - `.github/workflows/host-tests.yml`: runs a `uams-web/*` package's host-app tests on `UAMS-Web/uams-statamic` for a pull request.
+- `.github/workflows/release-bump.yml`: when a package publishes a release, files an issue and opens a pull request in each consumer that moves it to that release.
 
 The documentation (a walkthrough, task guides, every input and job, and troubleshooting) is in the [wiki](https://github.com/UAMS-Web/uams-ci-workflows/wiki).
 
