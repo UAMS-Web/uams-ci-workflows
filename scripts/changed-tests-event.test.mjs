@@ -83,7 +83,9 @@ test('every step after the decision but the PHP pin read is gated on it, the che
     assert.ok(steps.length >= 5, `read ${steps.length} steps after the decision`)
     for (const s of steps) {
         if (s.startsWith('name: Read the PHP pin')) continue
-        assert.ok(s.startsWith(GATE) || s.includes(`\n        ${GATE}\n`), s.split('\n')[0])
+        // The extensions step (#206) also waits for a declared extension; it still waits on the decision first.
+        const withExtensions = s.startsWith('name: Install the declared PHP extensions') && s.includes("\n        if: steps.event.outputs.compare == 'true' && inputs.extensions != ''\n")
+        assert.ok(withExtensions || s.startsWith(GATE) || s.includes(`\n        ${GATE}\n`), s.split('\n')[0])
     }
     assert.ok(steps.some((s) => s.startsWith(`${GATE}\n        uses: actions/checkout@v7`)), 'checkout is not gated')
     assert.ok(steps.some((s) => s.startsWith(`${GATE}\n        uses: ./.github/actions/setup`)), 'setup is not gated')

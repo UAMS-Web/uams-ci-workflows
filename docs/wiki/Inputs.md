@@ -32,6 +32,14 @@ See [Choosing runners for each job](Choosing-runners-for-each-job.md).
 | `share-floor-seconds` | number | `10` | Summed class time, in seconds, below which the `Slowest class` step skips its share check. `0` never skips it. |
 | `global-test-symbols` | boolean | `true` | Run the `Global test symbols` step, which guards `pest --parallel` with a script of the `pest-testing` skill. Pass `false` in a repository that does not receive that skill. |
 
+## PHP extensions
+
+| Input | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `extensions` | string | empty | PHP extensions to install, comma-separated as `shivammathur/setup-php` names them, such as `gd, zip`. Every job that runs the caller's setup action first installs them with `setup-php`, on every runner the job uses, and fails when one cannot be installed. `setup-php` reads no extension from `composer.json`, so a package that needs `ext-gd` or `ext-zip` on a Windows leg is named here. Empty adds no step. The `mutate` job is not covered. Added after v0.33.0. |
+
+The caller's setup action then runs `setup-php` again on the same PHP minor, which only adds to what is loaded, so the caller's own copy of the action needs no change. See [Troubleshooting](Troubleshooting.md#composer-install-says-a-package-requires-an-extension-that-is-missing).
+
 ## Mutation testing
 
 | Input | Type | Default | Effect |
