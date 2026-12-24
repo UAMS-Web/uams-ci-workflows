@@ -207,7 +207,7 @@ jobs:
   # marker that removes none, or more than one of a named mutator, which the text check cannot see. Findings listed in
   # the caller's `tests/mutate-ignore-breadth.baseline.json` pass; a new one fails the job, and so does a baseline entry
   # that no longer occurs. It runs whenever `mutate` does, since it needs the mutation plugin installed; a caller
-  # without the script gets a passing job that says so and installs nothing.
+  # without the skill or any record of this check gets a notice and installs nothing.
   mutate-ignore-breadth:
     name: Mutation annotations (breadth) (${{ matrix.os }})
     if: inputs.mutate
@@ -221,16 +221,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # A caller that does not receive the `pest-testing` skill has no script to run: the job passes and says so,
-      # before it spends a PHP setup on nothing.
+      # Preserve the opt-out for callers without the skill. A lost script must not silently disable a required check.
       - name: Find the breadth check
         id: script
         shell: bash
         run: |
           script=.claude/skills/pest-testing/scripts/check-mutate-ignore-breadth.php
-          if [ -f "$script" ]; then
+          manifest=.claude/sync-manifest.jsonc
+          if [[ -f "$script" && -s "$script" && -r "$script" ]]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
             echo "Found $script; measuring each annotation's breadth."
+          elif [[ -e "$script" || -L "$script" || -f .claude/skills/pest-testing/SKILL.md || -f tests/mutate-ignore-breadth.baseline.json ]] ||
+               { [[ -f "$manifest" ]] && grep -Fq "$script" "$manifest"; }; then
+            echo "::error::Required breadth check $script is missing, empty or unreadable. Restore it from the pest-testing skill."
+            exit 1
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::No $script in this repository, so there is no breadth check to run. It arrives with the pest-testing skill."
