@@ -1,0 +1,62 @@
+name: JavaScript mutation
+description: >-
+  Plan the JavaScript files StrykerJS mutates, or check the report it wrote. The optional `js-mutation` job of
+  `.github/workflows/ci.yml` calls it.
+
+inputs:
+  mode:
+    description: "`plan` or `check`."
+    required: true
+  paths:
+    description: Space-separated repository-relative directories or files that hold the first-party JavaScript source (plan only).
+    default: src
+  base-sha:
+    description: The commit a pull request or push is compared with (plan only).
+    default: ''
+  head-sha:
+    description: The commit the change ends at (plan only).
+    default: HEAD
+  report:
+    description: The path of the JSON report StrykerJS wrote, which is `reports/mutation/mutation.json` unless the caller's configuration moves it (check only).
+    default: reports/mutation/mutation.json
+  kind:
+    description: "`changed` or `full`, the value the plan step reported (check only)."
+    default: full
+  count:
+    description: The number of files the plan step named (check only).
+    default: '0'
+  breadth-limit:
+    description: The most mutants one line's annotation may ignore (check only).
+    default: '5'
+
+outputs:
+  run:
+    description: "`true` when there are files to mutate."
+    value: ${{ steps.run.outputs.run }}
+  kind:
+    description: "`changed` or `full`."
+    value: ${{ steps.run.outputs.kind }}
+  count:
+    description: The number of files to mutate.
+    value: ${{ steps.run.outputs.count }}
+  files:
+    description: The files to mutate, comma separated.
+    value: ${{ steps.run.outputs.files }}
+
+runs:
+  using: composite
+  steps:
+    - name: JavaScript mutation (${{ inputs.mode }})
+      id: run
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        PATHS: ${{ inputs.paths }}
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ inputs.base-sha }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        REPORT: ${{ inputs.report }}
+        KIND: ${{ inputs.kind }}
+        COUNT: ${{ inputs.count }}
+        BREADTH_LIMIT: ${{ inputs.breadth-limit }}
+      run: node "$GITHUB_ACTION_PATH/js-mutate.mjs" "$MODE"
