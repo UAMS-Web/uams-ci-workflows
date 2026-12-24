@@ -365,7 +365,7 @@ on:
         type: boolean
         default: false
       browser-tests-command:
-        description: The command the browser-tests job runs once Chromium is installed. It must start whatever server the tests need, such as through Playwright's webServer setting.
+        description: The command the browser-tests job runs once Chromium is installed. It must start whatever server the tests need, such as through Playwright's webServer setting. A test that draws a map or canvas with WebGL needs headless Chromium launched with `--enable-unsafe-swiftshader`, which is the caller's browser configuration (Playwright's `launchOptions.args`), not this job's (UAMS-Web/uams-claude-skills#1315).
         type: string
         default: npm run test:browser
       compatibility-highest:
@@ -393,7 +393,7 @@ on:
         type: string
         default: ''
       npm-version:
-        description: An npm version range to install globally before npm ci in the Node jobs; empty keeps the one Node ships.
+        description: 'An npm version range to install globally before npm ci in the Node jobs; empty keeps the one Node ships. A repository whose package.json engines require a newer npm than the runner''s Node 22 ships (npm 10.9.9 on 2026-12-24) must pass it, such as ^11.10.0: without it npm ci stops with `npm error code EBADENGINE` and `Required: {"npm":">=11.10.0"}` (UAMS-Web/uams-claude-skills#1315).'
         type: string
         default: ''
       pest-command:
