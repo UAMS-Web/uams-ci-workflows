@@ -21,8 +21,8 @@ name: Release bump
 #
 # The workflow mints an installation token of the organization GitHub App (UAMS-Web/uams-claude-skills#1311) with
 # `actions/create-github-app-token`: a pull request opened with the default token does not run CI. The inputs
-# `app-id-variable` and `app-private-key-secret` name the organization variable and the secret that hold the App's id
-# and key, so the caller passes `secrets: inherit` and no key is named in a caller. The App needs, on the consumers,
+# `client-id-variable` and `app-private-key-secret` name the organization variable and the secret that hold the App's
+# Client ID and key, so the caller passes `secrets: inherit` and no key is named in a caller. The App needs, on the consumers,
 # Contents, Issues and Pull requests write, and on the organization, Projects write.
 #
 # Each consumer runs `composer update <package> --with-dependencies --no-install` alone, and the lock may move only that
@@ -46,11 +46,11 @@ on:
         type: string
         required: false
         default: ''
-      app-id-variable:
-        description: The name of the organization variable that holds the GitHub App's id.
+      client-id-variable:
+        description: The name of the organization variable that holds the GitHub App's Client ID.
         type: string
         required: false
-        default: RELEASE_BUMP_APP_ID
+        default: RELEASE_BUMP_APP_CLIENT_ID
       app-private-key-secret:
         description: The name of the secret that holds the GitHub App's private key.
         type: string
@@ -118,7 +118,7 @@ jobs:
         id: token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars[inputs.app-id-variable] }}
+          client-id: ${{ vars[inputs.client-id-variable] }}
           private-key: ${{ secrets[inputs.app-private-key-secret] }}
           owner: ${{ github.repository_owner }}
       - name: Plan
@@ -154,7 +154,7 @@ jobs:
         id: token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars[inputs.app-id-variable] }}
+          client-id: ${{ vars[inputs.client-id-variable] }}
           private-key: ${{ secrets[inputs.app-private-key-secret] }}
           owner: ${{ github.repository_owner }}
       - name: Check out the consumer
