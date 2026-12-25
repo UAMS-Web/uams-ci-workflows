@@ -334,10 +334,12 @@ test('a dispatch with the default of 1 plans and selects only the files under mu
 // UAMS-Web/uams-ci-workflows#87: a failed advisory `mutate` shard must leave the caller's call job `success`. A job's
 // `continue-on-error` is what does it (measured on a reusable workflow: the shard's check stays `failure`, its
 // `needs` result reads `success`, the call job reads `success`), so the setting is tied to the input and never literal.
-test('the mutate job carries continue-on-error tied to mutate-advisory, and no other job does', () => {
+test('the mutate job carries continue-on-error tied to mutate-advisory, and no other job but compatibility-highest does', () => {
     const blocks = jobBlocks(ciText)
     assert.match(blocks.mutate, /^ {4}continue-on-error: \$\{\{ inputs\.mutate-advisory \}\}$/m)
-    const others = Object.keys(blocks).filter((id) => id !== 'mutate' && /^ {4}continue-on-error:/m.test(blocks[id]))
+    // `compatibility-highest` takes the same setting from its own advisory input (UAMS-Web/uams-ci-workflows#233); its
+    // test is scripts/compat-advisory.test.mjs.
+    const others = Object.keys(blocks).filter((id) => id !== 'mutate' && id !== 'compatibility-highest' && /^ {4}continue-on-error:/m.test(blocks[id]))
     assert.deepEqual(others, [])
 })
 
