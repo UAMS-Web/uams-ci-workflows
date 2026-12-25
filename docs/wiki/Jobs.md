@@ -7,6 +7,7 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `composer-validate` | Composer validate (composer.lock freshness) | Linux only | `php-checks` |
 | `synced-files` | Synced files (no hand-edited rules or skills) | Linux only | always on |
 | `no-emoji` | No emoji in durable records | Linux only | always on |
+| `no-em-dashes` | No em dashes in durable records | Linux only | always on |
 | `aggregate-needs` | Aggregate needs | Linux only | always on |
 | `pint` | Pint | Linux only | `php-checks` |
 | `rector` | Rector | Linux only | `php-checks` |

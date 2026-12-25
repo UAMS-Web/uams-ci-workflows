@@ -607,6 +607,28 @@ jobs:
       # Fails, naming the file, line and code point, when prose carries a banned glyph.
       - run: node .claude/skills/writing-comments/scripts/check-no-emoji.mjs
 
+  no-em-dashes:
+    name: No em dashes in durable records (${{ matrix.os }})
+    # Legs: Linux only. It sweeps tracked prose for U+2014 with Node alone; no platform branch in the script.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(contains(format(' {0} ', inputs.all-platform-jobs), ' no-em-dashes ') && '["ubuntu-latest","windows-latest","macos-latest"]' || contains(format(' {0} ', inputs.windows-jobs), ' no-em-dashes ') && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # Fails, naming the file and line, on an em dash outside the rule's carve-outs (UAMS-Web/uams-claude-skills#1319).
+      # A repository that already carries some records them once with --write-baseline, which writes
+      # .github/no-em-dash-baseline.json; a later run fails only where a file holds more than it recorded.
+      # The pull request's title, body and commit messages are checked by the check-pr-em-dashes.yml workflow, not here.
+      - run: node .claude/skills/writing-comments/scripts/check-no-em-dashes.mjs
+
   aggregate-needs:
     name: Aggregate needs (${{ matrix.os }})
     # Legs: Linux only. It parses the workflow files and the allow-list with Node alone; no platform branch in the script.
@@ -962,10 +984,22 @@ jobs:
           if [ -z "$COMMAND" ]; then echo "::error::pest-command is empty"; exit 1; fi
           bash -c "$COMMAND"
 
-      # Fails when more tests were skipped than tests/skip-baseline.json records.
+      # Fails when more tests were skipped than tests/skip-baseline.json records. On a pull request it also fails
+      # on a band the change adds or edits without an owner and review date (UAMS-Web/uams-claude-skills#1322): the
+      # base commit is fetched and passed as --base, and the checkout is the pull request's merge commit, so the
+      # diff from the base is the change alone. A push or a scheduled run passes no --base and judges no owner.
       - name: Skip baseline
         if: ${{ !cancelled() && inputs.pest-command == 'composer test' }}
-        run: php .claude/skills/pest-testing/scripts/check-skip-baseline.php --report=junit.xml --baseline=tests/skip-baseline.json
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=()
+          if [ -n "$BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            base=("--base=$BASE_SHA")
+          fi
+          php .claude/skills/pest-testing/scripts/check-skip-baseline.php --report=junit.xml --baseline=tests/skip-baseline.json "${base[@]}"
 
       # Fails when one class takes over 25 percent of the summed class time, or over 900 seconds.
       # The share check is skipped, and the step says so, when the summed class time is under the
@@ -2062,7 +2096,7 @@ jobs:
   # file; scripts/check-templates.mjs in UAMS-Web/uams-claude-skills checks it.
   result:
     name: Chain result
-    needs: [composer-validate, synced-files, no-emoji, aggregate-needs, pint, rector, phpstan, mutation, pest, encoding-guard, vitest, vite-build, mutation-smoke, floor-lint, download-archive, phpcs, guard, dev-lint, changed-tests, integration, integration-floor, browser-tests, compatibility-highest, js-mutation, spell, parallel-safety]
+    needs: [composer-validate, synced-files, no-emoji, no-em-dashes, aggregate-needs, pint, rector, phpstan, mutation, pest, encoding-guard, vitest, vite-build, mutation-smoke, floor-lint, download-archive, phpcs, guard, dev-lint, changed-tests, integration, integration-floor, browser-tests, compatibility-highest, js-mutation, spell, parallel-safety]
     if: always()
     # Legs: Linux only. It reads job results with jq.
     runs-on: ubuntu-latest

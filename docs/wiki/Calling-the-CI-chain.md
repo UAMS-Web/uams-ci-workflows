@@ -7,7 +7,7 @@ The caller template is `.claude/skills/code-quality/templates/ci.yml` in [`UAMS-
 Every job checks out the calling repository, not this one, so the caller supplies:
 
 - `.github/actions/setup/action.yml`, the composite setup action, copied from `.claude/skills/code-quality/templates/setup-action.yml`. The PHP jobs pass it a `php-version` input, so it must accept one ([Jobs](Jobs.md#php-version)).
-- The synced `.claude/skills/` scripts the jobs run, such as `check-synced-files.mjs` and `check-no-emoji.mjs`.
+- The synced `.claude/skills/` scripts the jobs run, such as `check-synced-files.mjs`, `check-no-emoji.mjs` and `check-no-em-dashes.mjs`.
 - The Composer scripts the jobs call: `test:pint`, `test:refactor`, `stan`, `test` and `mutate`.
 - For the `pest` job, `tests/skip-baseline.json`.
 
