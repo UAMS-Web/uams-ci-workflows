@@ -270,7 +270,7 @@ test('ci.yml plans, mutates only the planned files and checks, through the actio
 })
 
 test('ci.yml has the job in the result gate and its skipped-by-design list', () => {
-    assert.match(ci, /needs: \[[^\]]*compatibility-highest, js-mutation\]/)
+    assert.match(ci, /needs: \[[^\]]*compatibility-highest, js-mutation[,\]]/)
     assert.ok(ci.includes("!inputs.js-mutation && 'js-mutation ' || ''"))
 })
 
