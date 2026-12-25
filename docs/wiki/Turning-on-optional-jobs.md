@@ -92,3 +92,12 @@ npm error notsup Actual:   {"npm":"10.9.9","node":"v22.24.0"}
 Pass `npm-version` in the caller, such as `npm-version: ^11.10.0`. The chain does not read `engines.npm` itself, because a range like `>=11.10.0` has no ceiling and would install whatever npm is newest, a version the repository may never have run on.
 
 A `browser-tests` caller whose tests draw a map or canvas with WebGL also sets `launchOptions: { args: ['--enable-unsafe-swiftshader'] }` in its Playwright configuration, since headless Chromium draws WebGL in software only when asked to. The job passes no browser flags of its own.
+
+## Checking spelling and parallel safety
+
+Two checks that the `pre-push-check` rule asks for before a push run on remote CI when a caller turns them on. Both are off by default.
+
+- **`spell: true`** runs the caller's cspell. On a pull request it reads only the changed files whose names end in `md`, `php`, `js`, `mjs`, `ts`, `vue`, `yml` or `yaml`, with the caller's `cspell.json` and word lists, and fails naming each unknown word. A pull request that changes none of those files, or whose changed files `cspell.json` excludes, passes with a notice. On a push, a schedule or a dispatch it runs `spell-command` (default `npm run spell`) over the whole tree. The job runs `npm ci`, so cspell must be a dev dependency recorded in `package-lock.json`, and the job fails naming that cause when it is not installed.
+- **`parallel-safety: true`** runs `php scripts/check-parallel-safe-tests.php`, or the path in `parallel-safety-script`, on a PHP runner chosen from `config.platform.php` as the other PHP jobs choose theirs. No Composer package is installed, so the script must read only PHP and the test files. When the file does not exist, the job fails with a message naming `parallel-safety-script`; set `parallel-safety` to `false` for a repository that has no such script.
+
+A caller that sets neither input sees no new job and the same chain result.
