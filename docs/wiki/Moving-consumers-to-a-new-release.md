@@ -8,6 +8,18 @@ The workflow mints an installation token of the organization GitHub App with `ac
 
 Store the App's id as an organization variable named `RELEASE_BUMP_APP_ID` and its private key as an organization secret named `RELEASE_BUMP_APP_PRIVATE_KEY`, or pass other names in `app-id-variable` and `app-private-key-secret`. The caller passes `secrets: inherit`, so no key is named in a caller.
 
+**The App as created (2026-12-25).** It is an organization-owned GitHub App named `UAMS Web Release Bump`, installed on all repositories of the organization, present and future. It holds only these permissions, and its webhook is off:
+
+| Scope | Permission | Access |
+| --- | --- | --- |
+| Repository | Contents | Read and write |
+| Repository | Issues | Read and write |
+| Repository | Pull requests | Read and write |
+| Repository | Metadata | Read-only, set by GitHub |
+| Organization | Projects | Read and write |
+
+The variable and the secret are visible to all repositories of the organization. The key is held only in the secret; it is not stored in any repository or file.
+
 ## The caller
 
 Put it in the package's own repository.
