@@ -53,3 +53,13 @@ Every entry heading is `## YYYY-MM-DD`, a space, and a short title. Leave exactl
 **Rejected.** Loading the base report as it stands (the #163 design): wrong results on any change that moves a line. Coverage from the whole suite on each pull request: about 89 minutes on 4 CPUs for `UAMS-Web/uams-statamic`. Passing the chosen files as arguments: Paratest takes one path.
 
 **Companion.** UAMS-Web/uams-ci-workflows#162 and UAMS-Web/uams-ci-workflows#163.
+
+## 2026-12-25 The release-bump App token step reads the Client ID from a new variable (#239)
+
+**Decision.** Both token steps of `release-bump.yml` pass `client-id` to `actions/create-github-app-token`, read from a new organization variable named by a new `client-id-variable` input (default `RELEASE_BUMP_APP_CLIENT_ID`). The `app-id-variable` input and `RELEASE_BUMP_APP_ID` are retired by the build, which is #237. The private key secret is unchanged.
+
+**Why.** The action marks `app-id` deprecated with the message "Use 'client-id' instead." and its README documents `client-id` as the input. The Client ID is not secret, and the one manual step is adding a variable. Order matters: the variable must exist before the workflow change merges, or the token step has no id to read.
+
+**Rejected.** Keeping `app-id` and pinning the action: no manual step and no input change, but the deprecation warning stays in every run, the pin is a thing to maintain, and a later bump reopens the question. `@v3` already resolves to a release (v3.5.0) that accepts `app-id`, so nothing is failing in the meantime.
+
+**Companion.** UAMS-Web/uams-ci-workflows#239 and UAMS-Web/uams-ci-workflows#237.
