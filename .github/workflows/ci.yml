@@ -1,7 +1,7 @@
 name: CI chain
 
-# cspell:ignore vitest vite mktemp esac isready
-# vitest and vite are the names of inputs and of the tools they switch on, mktemp is the command a step runs and isready is part of the name pg_isready, so none can be reworded.
+# cspell:ignore vitest vite mktemp esac isready EBADENGINE swiftshader
+# vitest and vite are the names of inputs and of the tools they switch on, mktemp is the command a step runs, isready is part of the name pg_isready, EBADENGINE is npm's error code and swiftshader is part of the Chromium switch --enable-unsafe-swiftshader, so none can be reworded.
 
 # Template: .claude/skills/code-quality/templates/ci-reusable.yml in UAMS-Web/uams-claude-skills,
 # published as .github/workflows/ci.yml in UAMS-Web/uams-ci-workflows (UAMS-Web/uams-claude-skills#485).
@@ -64,9 +64,10 @@ name: CI chain
 # `composer stan` and `composer test`, so a change in a newer `statamic/cms` release fails here before a host finds it. A caller that
 # requires the dev-only `uams-web/patches-statamic-cms` has it dropped first, since a host never installs it; a caller that does not is left as it is.
 #
-# `compatibility-highest-advisory` makes that job non-blocking, off unless the caller sets it (UAMS-Web/uams-claude-skills#1333). With both inputs on, a failing
-# `compatibility-highest` leg stays red on the run and is reported as a warning by `result`, so a caller that holds `statamic/cms` below the newest release
-# can use the job as an early warning without losing the chain result as a required check. A skipped or cancelled leg still fails `result`.
+# `compatibility-highest-advisory` makes that job non-blocking, off unless the caller sets it (UAMS-Web/uams-claude-skills#1333, #1339). With both inputs on, the
+# job carries `continue-on-error`, so it reads `success` to `result` and to a caller's job that calls this workflow, while its failing step stays red in the
+# log and a `::warning::` names the resolved `statamic/cms`. A caller that holds `statamic/cms` below the newest release can use the job as an early warning
+# without losing `Chain result` or its own aggregate as a required check. With the input unset a failing leg fails the chain as before.
 #
 # `js-mutation` is another optional job, off unless the caller sets `js-mutation: true` (UAMS-Web/uams-claude-skills#1313). It runs StrykerJS
 # with its Vitest runner over the caller's JavaScript source: the files under `js-mutation-paths` (default `src`) that a pull request or a
@@ -377,7 +378,7 @@ on:
         type: boolean
         default: false
       compatibility-highest-advisory:
-        description: Make the compatibility-highest job advisory (UAMS-Web/uams-claude-skills#1333). With compatibility-highest also true, a failing leg stays red on the run, with the resolved statamic/cms version in its log, and the Chain result job reports it as a warning instead of failing. A skipped or cancelled leg still fails Chain result, and no other job is affected. Off by default, so a failing leg fails the chain unless the caller asks.
+        description: Make the compatibility-highest job advisory (UAMS-Web/uams-claude-skills#1333, #1339). With compatibility-highest also true, the job carries continue-on-error, so a failing leg stays red in its log, with the resolved statamic/cms version, and a warning annotation names it, but the job reads success to the Chain result job and to a caller's job that calls this workflow. A cancelled leg still fails Chain result. Off by default, so a failing leg fails the chain unless the caller asks.
         type: boolean
         default: false
       js-mutation:
@@ -1295,6 +1296,8 @@ jobs:
     name: Compatibility highest statamic/cms (${{ matrix.os }})
     if: inputs.compatibility-highest
     needs: [rector, phpstan]
+    # Under `compatibility-highest-advisory` a failing leg reads `success` to `result` and to a caller's job that calls this workflow (UAMS-Web/uams-claude-skills#1339), as `mutate-advisory` does for a failing shard.
+    continue-on-error: ${{ inputs.compatibility-highest-advisory }}
     # Legs: Linux only. The guard step reads `composer.json` and `patches.json` with `php -r`, and the job answers one question about the newest release, which one platform settles.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1366,6 +1369,13 @@ jobs:
 
       - run: composer stan
       - run: composer test
+
+      # Runs only when a step above failed under the advisory input, so the failure leaves an annotation beside the version it happened on.
+      - name: Report the advisory failure
+        if: ${{ failure() && inputs.compatibility-highest-advisory }}
+        run: |
+          version=$(composer show statamic/cms 2>/dev/null | grep -E '^versions' || echo "versions : unresolved")
+          echo "::warning::compatibility-highest failed against statamic/cms ($version); it is advisory, so the chain does not count it"
 
   js-mutation:
     name: JavaScript mutation (${{ matrix.os }})
@@ -2120,7 +2130,6 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           SWITCHED_OFF: ${{ format('{0}{1}{2}{3}{4}{5}{6}{7}{8}{9}{10}{11}{12}{13}{14}{15}{16}{17}{18}', !inputs.pest && 'pest ' || '', !inputs.encoding-guard && 'encoding-guard ' || '', !inputs.vitest && 'vitest ' || '', !inputs.vite-build && 'vite-build ' || '', !inputs.mutation-smoke && 'mutation-smoke ' || '', !inputs.floor-lint && 'floor-lint ' || '', !inputs.download-archive && 'download-archive ' || '', !inputs.phpcs && 'phpcs ' || '', !inputs.guard && 'guard ' || '', !inputs.dev-lint && 'dev-lint ' || '', !inputs.changed-tests && 'changed-tests ' || '', !inputs.integration && 'integration integration-floor ' || '', (!inputs.mutate && !inputs.mutate-ignore) && 'mutation ' || '', !inputs.php-checks && 'composer-validate pint rector phpstan ' || '', !inputs.browser-tests && 'browser-tests ' || '', !inputs.compatibility-highest && 'compatibility-highest ' || '', !inputs.js-mutation && 'js-mutation ' || '', !inputs.spell && 'spell ' || '', !inputs.parallel-safety && 'parallel-safety ' || '') }}
           PHP_CHECKS: ${{ inputs.php-checks }}
-          ADVISORY: ${{ inputs.compatibility-highest && inputs.compatibility-highest-advisory && 'compatibility-highest ' || '' }}
         run: |
           results=$(echo "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"')
           echo "Needed job results:"
@@ -2131,7 +2140,6 @@ jobs:
           while read -r id result; do
             if [ "$result" = "success" ]; then continue; fi
             if [ "$result" = "skipped" ] && [[ " $SWITCHED_OFF" == *" $id "* ]]; then continue; fi
-            if [ "$result" = "failure" ] && [[ " $ADVISORY" == *" $id "* ]]; then echo "::warning::$id reported failure; it is advisory, so the chain result does not count it"; continue; fi
             why=""
             if [ "$result" = "skipped" ] && [ "${PHP_CHECKS:-}" = "false" ]; then why=". It needs the PHP jobs: with php-checks false, set its input to false too"; fi
             echo "::error::$id reported $result$why"
