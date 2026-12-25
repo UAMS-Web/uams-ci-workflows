@@ -64,6 +64,10 @@ name: CI chain
 # `composer stan` and `composer test`, so a change in a newer `statamic/cms` release fails here before a host finds it. A caller that
 # requires the dev-only `uams-web/patches-statamic-cms` has it dropped first, since a host never installs it; a caller that does not is left as it is.
 #
+# `compatibility-highest-advisory` makes that job non-blocking, off unless the caller sets it (UAMS-Web/uams-claude-skills#1333). With both inputs on, a failing
+# `compatibility-highest` leg stays red on the run and is reported as a warning by `result`, so a caller that holds `statamic/cms` below the newest release
+# can use the job as an early warning without losing the chain result as a required check. A skipped or cancelled leg still fails `result`.
+#
 # `js-mutation` is another optional job, off unless the caller sets `js-mutation: true` (UAMS-Web/uams-claude-skills#1313). It runs StrykerJS
 # with its Vitest runner over the caller's JavaScript source: the files under `js-mutation-paths` (default `src`) that a pull request or a
 # push changes, or every one of them on any other event. The caller keeps its own `stryker.config.*` and installs StrykerJS as dev
@@ -370,6 +374,10 @@ on:
         default: npm run test:browser
       compatibility-highest:
         description: Run the compatibility-highest job, which raises statamic/cms and its dependencies to the newest versions the caller's constraint allows in the runner, then runs composer stan and composer test (UAMS-Web/uams-claude-skills#1306). A caller that requires the dev-only uams-web/patches-statamic-cms has it dropped first. Off by default, so no caller changes until it asks.
+        type: boolean
+        default: false
+      compatibility-highest-advisory:
+        description: Make the compatibility-highest job advisory (UAMS-Web/uams-claude-skills#1333). With compatibility-highest also true, a failing leg stays red on the run, with the resolved statamic/cms version in its log, and the Chain result job reports it as a warning instead of failing. A skipped or cancelled leg still fails Chain result, and no other job is affected. Off by default, so a failing leg fails the chain unless the caller asks.
         type: boolean
         default: false
       js-mutation:
@@ -2112,6 +2120,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           SWITCHED_OFF: ${{ format('{0}{1}{2}{3}{4}{5}{6}{7}{8}{9}{10}{11}{12}{13}{14}{15}{16}{17}{18}', !inputs.pest && 'pest ' || '', !inputs.encoding-guard && 'encoding-guard ' || '', !inputs.vitest && 'vitest ' || '', !inputs.vite-build && 'vite-build ' || '', !inputs.mutation-smoke && 'mutation-smoke ' || '', !inputs.floor-lint && 'floor-lint ' || '', !inputs.download-archive && 'download-archive ' || '', !inputs.phpcs && 'phpcs ' || '', !inputs.guard && 'guard ' || '', !inputs.dev-lint && 'dev-lint ' || '', !inputs.changed-tests && 'changed-tests ' || '', !inputs.integration && 'integration integration-floor ' || '', (!inputs.mutate && !inputs.mutate-ignore) && 'mutation ' || '', !inputs.php-checks && 'composer-validate pint rector phpstan ' || '', !inputs.browser-tests && 'browser-tests ' || '', !inputs.compatibility-highest && 'compatibility-highest ' || '', !inputs.js-mutation && 'js-mutation ' || '', !inputs.spell && 'spell ' || '', !inputs.parallel-safety && 'parallel-safety ' || '') }}
           PHP_CHECKS: ${{ inputs.php-checks }}
+          ADVISORY: ${{ inputs.compatibility-highest && inputs.compatibility-highest-advisory && 'compatibility-highest ' || '' }}
         run: |
           results=$(echo "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"')
           echo "Needed job results:"
@@ -2122,6 +2131,7 @@ jobs:
           while read -r id result; do
             if [ "$result" = "success" ]; then continue; fi
             if [ "$result" = "skipped" ] && [[ " $SWITCHED_OFF" == *" $id "* ]]; then continue; fi
+            if [ "$result" = "failure" ] && [[ " $ADVISORY" == *" $id "* ]]; then echo "::warning::$id reported failure; it is advisory, so the chain result does not count it"; continue; fi
             why=""
             if [ "$result" = "skipped" ] && [ "${PHP_CHECKS:-}" = "false" ]; then why=". It needs the PHP jobs: with php-checks false, set its input to false too"; fi
             echo "::error::$id reported $result$why"
