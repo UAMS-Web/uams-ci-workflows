@@ -382,7 +382,8 @@ test('the workflow is callable, has no event trigger of its own, and names no se
     assert.match(workflow, /^permissions: \{\}$/m)
     assert.doesNotMatch(workflow, /secrets\.[A-Z]/)
     assert.match(workflow, /private-key: \$\{\{ secrets\[inputs\.app-private-key-secret\] \}\}/)
-    assert.match(workflow, /app-id: \$\{\{ vars\[inputs\.app-id-variable\] \}\}/)
+    assert.match(workflow, /client-id: \$\{\{ vars\[inputs\.client-id-variable\] \}\}/)
+    assert.doesNotMatch(workflow, /app-id/)
 })
 
 test('both jobs mint a token with the App action and the second does not run for a dry run or an empty plan', () => {
@@ -393,7 +394,7 @@ test('both jobs mint a token with the App action and the second does not run for
 })
 
 test('every input the ticket names exists, and nothing in the workflow merges', () => {
-    for (const name of ['package', 'release-tag', 'app-id-variable', 'app-private-key-secret', 'issue-only-repositories', 'dry-run', 'project-number', 'packagist-wait-minutes', 'pull-request-assignee']) {
+    for (const name of ['package', 'release-tag', 'client-id-variable', 'app-private-key-secret', 'issue-only-repositories', 'dry-run', 'project-number', 'packagist-wait-minutes', 'pull-request-assignee']) {
         assert.match(workflow, new RegExp(`^ {6}${name}:$`, 'm'), name)
     }
     assert.doesNotMatch(workflow + readFileSync(join(root, '.github', 'actions', 'release-bump', 'release-bump.mjs'), 'utf8'), /gh pr merge|\/merge['"`]|auto_merge|enableAutoMerge|enablePullRequestAutoMerge/)

@@ -6,7 +6,7 @@ It was added after `v0.36.0`.
 
 The workflow mints an installation token of the organization GitHub App with `actions/create-github-app-token`, because a pull request opened with the default token does not run CI. The App is created by a person (UAMS-Web/uams-claude-skills#1311). It needs **Contents**, **Issues** and **Pull requests** write on the consumers, and **Projects** write on the organization.
 
-Store the App's id as an organization variable named `RELEASE_BUMP_APP_ID` and its private key as an organization secret named `RELEASE_BUMP_APP_PRIVATE_KEY`, or pass other names in `app-id-variable` and `app-private-key-secret`. The caller passes `secrets: inherit`, so no key is named in a caller.
+Store the App's Client ID (shown on the App's page, not the numeric id) as an organization variable named `RELEASE_BUMP_APP_CLIENT_ID` and its private key as an organization secret named `RELEASE_BUMP_APP_PRIVATE_KEY`, or pass other names in `client-id-variable` and `app-private-key-secret`. The caller passes `secrets: inherit`, so no key is named in a caller.
 
 **The App as created (2026-12-25).** It is an organization-owned GitHub App named `UAMS Web Release Bump`, installed on all repositories of the organization, present and future. It holds only these permissions, and its webhook is off:
 
@@ -65,7 +65,7 @@ A second run does nothing in a repository that already has the branch or an open
 | --- | --- |
 | `package` | The Composer package name. Empty reads `uams-web/<repository name>`. |
 | `release-tag` | The release tag. Empty reads the tag of the `release` event. |
-| `app-id-variable` | The name of the variable that holds the App's id. Default `RELEASE_BUMP_APP_ID`. |
+| `client-id-variable` | The name of the variable that holds the App's Client ID. Default `RELEASE_BUMP_APP_CLIENT_ID`. |
 | `app-private-key-secret` | The name of the secret that holds the App's key. Default `RELEASE_BUMP_APP_PRIVATE_KEY`. |
 | `issue-only-repositories` | Repositories that get an issue and never a pull request, by name or full name. |
 | `dry-run` | `true` prints what would be filed and opened in the job summary, and writes nothing. |
