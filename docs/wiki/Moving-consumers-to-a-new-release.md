@@ -18,7 +18,9 @@ Store the App's Client ID (shown on the App's page, not the numeric id) as an or
 | Repository | Metadata | Read-only, set by GitHub |
 | Organization | Projects | Read and write |
 
-The variable and the secret are visible to all repositories of the organization. The key is held only in the secret; it is not stored in any repository or file.
+The variable and the secret are visible to all repositories of the organization.
+
+**The workflow does not read `RUN_REMOTE_CI`.** It is release automation that runs once per release, not a check, so a private package repository gets its bump work on a release without setting anything, and turning the variable off does not stop it. To stop it, remove the `release` trigger from the package's caller. The key is held only in the secret; it is not stored in any repository or file.
 
 ## The caller
 

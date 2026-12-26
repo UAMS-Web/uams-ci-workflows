@@ -389,8 +389,14 @@ test('the workflow is callable, has no event trigger of its own, and names no se
 test('both jobs mint a token with the App action and the second does not run for a dry run or an empty plan', () => {
     assert.equal((workflow.match(/uses: actions\/create-github-app-token@v3/g) ?? []).length, 2)
     const bump = workflow.slice(workflow.indexOf('\n  bump:'))
-    assert.match(bump, /if: vars\.RUN_REMOTE_CI != 'false' && !inputs\.dry-run && fromJSON\(needs\.plan\.outputs\.matrix\)\.include\[0\] != null/)
+    assert.match(bump, /if: \$\{\{ !inputs\.dry-run && fromJSON\(needs\.plan\.outputs\.matrix\)\.include\[0\] != null \}\}/)
     assert.match(bump, /fail-fast: false/)
+})
+
+test('neither job reads RUN_REMOTE_CI, so a private package repository gets bump work (#254)', () => {
+    assert.doesNotMatch(workflow.replace(/^#.*$/gm, ''), /RUN_REMOTE_CI/)
+    const plan = workflow.slice(workflow.indexOf('\n  plan:'), workflow.indexOf('\n  bump:'))
+    assert.doesNotMatch(plan, /^\s+if:/m)
 })
 
 test('every input the ticket names exists, and nothing in the workflow merges', () => {
