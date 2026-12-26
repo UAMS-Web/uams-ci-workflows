@@ -76,7 +76,7 @@ const ids = ['P\\Tests\\Feature\\AlphaTest::__pest_evaluable_it_works', 'P\\Test
 // Keys are relative to `basePath`, here the repository's `app` folder
 const coverage = { 'Alpha.php': [[0], [2]], 'Beta.php': [[1]] }
 
-function run({ uncovered = false, change, paths, cached = report(coverage, ids), command = 'bash ../record.sh', used = 0, job = 45, fresh = report({ 'Alpha.php': [[0]], 'Beta.php': [[1]], 'Delta.php': [[0]], 'New.php': [[0]] }, ids) }) {
+function run({ uncovered = false, since, matched, change, paths, cached = report(coverage, ids), command = 'bash ../record.sh', used = 0, job = 45, fresh = report({ 'Alpha.php': [[0]], 'Beta.php': [[1]], 'Delta.php': [[0]], 'New.php': [[0]] }, ids) }) {
     const root = mkdtempSync(join(tmpdir(), 'mutate-changed-'))
     try {
         const dir = join(root, 'repo')
@@ -86,6 +86,13 @@ function run({ uncovered = false, change, paths, cached = report(coverage, ids),
         put(dir, base)
         git('add', '-A')
         git('commit', '-q', '-m', 'base')
+        // The commit the base report is said to have been built on, then what the base branch gained after it
+        const reportAt = git('rev-parse', 'HEAD').toString().trim()
+        if (since) {
+            since(dir, git)
+            git('add', '-A')
+            git('commit', '-q', '-m', 'since')
+        }
         change(dir, git)
         git('add', '-A')
         git('commit', '-q', '-m', 'change')
@@ -108,7 +115,7 @@ function run({ uncovered = false, change, paths, cached = report(coverage, ids),
                 ...process.env,
                 COMMAND: command,
                 REPORT: join(temp, 'report.php').replaceAll('\\', '/'),
-                MATCHED: cached === null ? '' : `mutate-coverage-report-${'a'.repeat(40)}-12`,
+                MATCHED: cached === null ? '' : (matched ?? `mutate-coverage-report-${reportAt}-12`),
                 PATHS: paths,
                 REPORT_UNCOVERED: String(uncovered),
                 SHARD_ID: '0',
@@ -125,6 +132,7 @@ function run({ uncovered = false, change, paths, cached = report(coverage, ids),
         // The listed files, relative to the scratch repository
         const listed = (text) => [...text.matchAll(/<file>([^<]*)<\/file>/g)].map((m) => m[1].replaceAll('\\', '/').replace(/^.*\/repo\//, ''))
         return {
+            reportAt,
             status: r.status,
             out: r.stdout + r.stderr,
             tests: xml === null ? null : listed(xml),
@@ -151,7 +159,7 @@ test('the tests that ran a changed file are run, and their report is the one loa
     assert.match(r.xml, /<source>/)
     assert.doesNotMatch(r.xml, /<directory suffix="Test\.php">/)
     assert.equal(r.left, false, 'the generated configuration is removed')
-    assert.match(r.out, new RegExp(`built on commit ${'a'.repeat(40)}`))
+    assert.match(r.out, new RegExp(`built on commit ${r.reportAt}`))
     assert.match(r.env, /^PEST_MUTATE_COVERAGE_REPORT=.*mutate-changed\/report\.php$/m)
     assert.match(r.env, /^PEST_MUTATE_SUITE_SECONDS=120$/m)
 })
@@ -166,6 +174,53 @@ test('a test file the change adds or edits is run with them', () => {
     })
     assert.equal(r.status, 0, r.out)
     assert.deepEqual(r.tests, ['tests/Feature/AlphaTest.php', 'tests/Feature/BetaTest.php', 'tests/Feature/NewTest.php', 'tests/Unit/my-area/GammaTest.php'])
+})
+
+test('a test file changed since the report was built is run though the report does not name it', () => {
+    const r = run({
+        since: (dir) => put(dir, { 'tests/Feature/NewTest.php': '<?php // n\n', 'tests/Feature/BetaTest.php': '<?php // b 2\n' }),
+        change: editAlpha,
+        paths: 'app/Alpha.php',
+    })
+    assert.equal(r.status, 0, r.out)
+    assert.deepEqual(r.tests, ['tests/Feature/AlphaTest.php', 'tests/Feature/BetaTest.php', 'tests/Feature/NewTest.php', 'tests/Unit/my-area/GammaTest.php'])
+    assert.match(r.out, /2 test file\(s\) changed since the report was built are run in addition/)
+})
+
+test('a file changed since the report that is no test of a suite adds nothing', () => {
+    const r = run({
+        since: (dir) => put(dir, { 'app/Zeta.php': '<?php // z\n', 'tests/Browser/LoginTest.php': '<?php // l\n' }),
+        change: editAlpha,
+        paths: 'app/Alpha.php',
+    })
+    assert.equal(r.status, 0, r.out)
+    assert.deepEqual(r.tests, ['tests/Feature/AlphaTest.php', 'tests/Unit/my-area/GammaTest.php'])
+    assert.doesNotMatch(r.out, /changed since the report was built/)
+})
+
+test('a test the report names that also changed since is run once and not counted as added', () => {
+    const r = run({ since: (dir) => put(dir, { 'tests/Feature/AlphaTest.php': '<?php // a 2\n' }), change: editAlpha, paths: 'app/Alpha.php' })
+    assert.equal(r.status, 0, r.out)
+    assert.deepEqual(r.tests, ['tests/Feature/AlphaTest.php', 'tests/Unit/my-area/GammaTest.php'])
+    assert.doesNotMatch(r.out, /changed since the report was built/)
+})
+
+test('a cache entry that names no commit runs the job its own initial suite', () => {
+    const r = run({ matched: 'mutate-coverage-report-latest', change: editAlpha, paths: 'app/Alpha.php' })
+    assert.equal(r.status, 0, r.out)
+    assert.match(r.out, /does not name the commit the base report was built on, so this run runs its own initial suite/)
+    assert.equal(r.tests, null)
+})
+
+test('a report commit that is not in the checkout and cannot be fetched runs the job its own initial suite', () => {
+    const r = run({ matched: `mutate-coverage-report-${'a'.repeat(40)}-12`, change: editAlpha, paths: 'app/Alpha.php' })
+    assert.equal(r.status, 0, r.out)
+    assert.match(r.out, new RegExp(`${'a'.repeat(40)}\\) is not in this checkout and could not be fetched, so this run runs its own initial suite`))
+    assert.equal(r.tests, null)
+    const reported = run({ matched: `mutate-coverage-report-${'a'.repeat(40)}-12`, uncovered: true, change: editAlpha, paths: 'app/Alpha.php' })
+    assert.equal(reported.status, 0, reported.out)
+    assert.equal(reported.output, 'none-left=true\n')
+    assert.match(reported.summary, /could not be fetched/)
 })
 
 test('a touched test file that no suite holds is left out', () => {

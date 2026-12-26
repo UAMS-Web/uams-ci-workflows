@@ -859,10 +859,11 @@ jobs:
       # With `mutate-changed-coverage-command` set, a changed-files run collects coverage from fewer tests than the whole
       # suite (UAMS-Web/uams-ci-workflows#162). The base branch's report holds the base branch's line numbers, which a
       # change moves, so it is read only to choose test files: those that ran any line of a changed file, plus those the
-      # change touches. The coverage the mutants are matched against is collected from this checkout. A test that did not
-      # reach a changed file when the report was built and is not touched by the change is not chosen, which can report a
-      # mutant uncovered or untested and cannot score one killed. The entry asked for does not exist, so the newest one
-      # under the prefix is restored.
+      # change touches, plus those changed between the commit the report was built on and this change's base
+      # (UAMS-Web/uams-ci-workflows#243). The coverage the mutants are matched against is collected from this checkout. A
+      # test that did not reach a changed file when the report was built, and that has not changed since and is not
+      # touched by the change, is not chosen, which can report a mutant uncovered or untested and cannot score one
+      # killed. The entry asked for does not exist, so the newest one under the prefix is restored.
       - name: Restore the base branch's coverage report
         id: base
         if: inputs.mutate-changed-coverage-command != '' && steps.select.outputs.mode == 'changed'
@@ -924,6 +925,23 @@ jobs:
           git ls-files -z -- '*.php' > "$work/tracked"
           git diff -z --name-only --diff-filter=AMR HEAD^1 HEAD -- '*.php' > "$work/touched"
           git diff -z -M --name-status --diff-filter=R HEAD^1 HEAD > "$work/renames"
+          # The report holds each test as it stood when the report was built (UAMS-Web/uams-ci-workflows#243), so a test
+          # that changed since, by gaining a `covers()` say, may be missing from what the report names. The test files
+          # changed between that commit and this change's base are run as well. Where the commit is not named, or is not
+          # in this checkout and cannot be fetched, what changed since cannot be told, so the run runs its own initial suite.
+          if [ -z "$commit" ]; then
+            stop "The cache entry does not name the commit the base report was built on"
+            echo "The cache entry does not name the commit the base report was built on, so $own."
+            exit 0
+          fi
+          if ! git cat-file -e "$commit^{commit}" 2> /dev/null; then
+            git fetch --no-tags --depth=1 --quiet origin "$commit" 2> /dev/null || true
+          fi
+          if ! git diff -z --name-only --diff-filter=AMR "$commit" HEAD^1 -- '*.php' > "$work/since" 2> /dev/null; then
+            stop "The commit the base report was built on is not in this checkout and could not be fetched"
+            echo "The commit the base report was built on ($commit) is not in this checkout and could not be fetched, so $own."
+            exit 0
+          fi
           source=phpunit.xml
           if [ ! -f "$source" ]; then source=phpunit.xml.dist; fi
           if [ ! -f "$source" ]; then
@@ -1039,6 +1057,17 @@ jobs:
           if ($unknown !== []) {
               fwrite(STDERR, 'The report names '.count($unknown).' test class(es) with no file in this checkout: '.implode(', ', array_slice($unknown, 0, 5))."\n");
               exit(3);
+          }
+          // The report cannot speak for a test that changed after it was built
+          $since = 0;
+          foreach ($list("$work/since") as $file) {
+              if ($inSuite($file) && ! isset($chosen[$file])) {
+                  $chosen[$file] = true;
+                  $since++;
+              }
+          }
+          if ($since > 0) {
+              fwrite(STDERR, "$since test file(s) changed since the report was built are run in addition to the ones it names.\n");
           }
           foreach ($list("$work/touched") as $file) {
               if ($inSuite($file)) {
