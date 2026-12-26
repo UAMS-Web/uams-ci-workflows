@@ -1059,11 +1059,17 @@ jobs:
               exit(3);
           }
           // The report cannot speak for a test that changed after it was built
+          // Only a file this checkout still holds: the change may have deleted or renamed one that changed since
+          $present = array_flip($list("$work/tracked"));
+          $touchedNow = array_flip($list("$work/touched"));
           $since = 0;
           foreach ($list("$work/since") as $file) {
-              if ($inSuite($file) && ! isset($chosen[$file])) {
+              if ($inSuite($file) && isset($present[$file]) && ! isset($chosen[$file])) {
                   $chosen[$file] = true;
-                  $since++;
+                  // A file the change touches too was going to run anyway
+                  if (! isset($touchedNow[$file])) {
+                      $since++;
+                  }
               }
           }
           if ($since > 0) {

@@ -205,6 +205,29 @@ test('a test the report names that also changed since is run once and not counte
     assert.doesNotMatch(r.out, /changed since the report was built/)
 })
 
+test('a test changed since the report that the change deletes is not run', () => {
+    const r = run({
+        since: (dir) => put(dir, { 'tests/Feature/BetaTest.php': '<?php // b 2\n' }),
+        change: (dir, git) => (editAlpha(dir), git('rm', '-q', 'tests/Feature/BetaTest.php')),
+        paths: 'app/Alpha.php',
+    })
+    assert.equal(r.status, 0, r.out)
+    assert.deepEqual(r.tests, ['tests/Feature/AlphaTest.php', 'tests/Unit/my-area/GammaTest.php'])
+    assert.doesNotMatch(r.xml, /<file><\/file>/)
+    assert.doesNotMatch(r.out, /changed since the report was built/)
+})
+
+test('a test changed since the report that the change touches too is not counted as added', () => {
+    const r = run({
+        since: (dir) => put(dir, { 'tests/Feature/BetaTest.php': '<?php // b 2\n' }),
+        change: (dir) => (editAlpha(dir), put(dir, { 'tests/Feature/BetaTest.php': '<?php // b 3\n' })),
+        paths: 'app/Alpha.php',
+    })
+    assert.equal(r.status, 0, r.out)
+    assert.deepEqual(r.tests, ['tests/Feature/AlphaTest.php', 'tests/Feature/BetaTest.php', 'tests/Unit/my-area/GammaTest.php'])
+    assert.doesNotMatch(r.out, /changed since the report was built/)
+})
+
 test('a cache entry that names no commit runs the job its own initial suite', () => {
     const r = run({ matched: 'mutate-coverage-report-latest', change: editAlpha, paths: 'app/Alpha.php' })
     assert.equal(r.status, 0, r.out)
