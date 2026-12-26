@@ -406,9 +406,13 @@ on:
         type: string
         default: ''
       pest-command:
-        description: The command the pest job runs (UAMS-Web/uams-claude-skills#607). The default, composer test, runs with a JUnit report and the skip-baseline and slowest-class checks that read it; any other command runs as given and those two checks are skipped, because no report is written.
+        description: The command the pest job runs (UAMS-Web/uams-claude-skills#607). The default, composer test, runs with a JUnit report and the skip-baseline and slowest-class checks that read it; any other command runs as given, and those two checks are skipped unless pest-report names the report the command writes.
         type: string
         default: composer test
+      pest-report:
+        description: The path of the JUnit report a custom pest-command writes, such as junit.xml or build/pest.xml (UAMS-Web/uams-ci-workflows#250). Set, the skip-baseline and slowest-class checks run on that report after the command, and the job fails when the command wrote no report or an empty one. Empty, the default, skips both checks for a custom command. Ignored with the default pest-command, which writes junit.xml itself.
+        type: string
+        default: ''
       pest-postgres-image:
         description: A postgres image, such as postgres:17, that the pest job starts as a database service on 127.0.0.1 port 5432 (UAMS-Web/uams-claude-skills#1007). The default, empty, starts no service. The service is Linux only, so a pest job that also asks for a Windows or macOS leg fails there. Only the pest job gets it; the changed-tests and mutate jobs have no database, and a suite that needs one for them keeps those jobs in the caller (decided on UAMS-Web/uams-claude-skills#1042; the header comment says why).
         type: string
@@ -981,8 +985,9 @@ jobs:
         if: inputs.pest-command == 'composer test'
         run: composer test -- --log-junit=junit.xml
 
-      # A `pest-command` other than the default runs as given. It writes no report, so the two checks
-      # below are skipped with it (UAMS-Web/uams-claude-skills#607). An empty command is a configuration
+      # A `pest-command` other than the default runs as given. It writes no report of its own accord, so the
+      # two checks below are skipped with it (UAMS-Web/uams-claude-skills#607) unless `pest-report` names the
+      # report the command writes (UAMS-Web/uams-ci-workflows#250). An empty command is a configuration
       # error and fails, never a silent pass.
       - name: Pest (custom command)
         if: inputs.pest-command != 'composer test'
@@ -993,12 +998,24 @@ jobs:
           if [ -z "$COMMAND" ]; then echo "::error::pest-command is empty"; exit 1; fi
           bash -c "$COMMAND"
 
+      # With `pest-report` set, the custom command has to have written that report: a missing or empty file
+      # fails the job here, so the checks below never read nothing and pass. The report is copied to
+      # `junit.xml`, where both checks read it.
+      - name: Pest report
+        if: ${{ !cancelled() && inputs.pest-command != 'composer test' && inputs.pest-report != '' }}
+        shell: bash
+        env:
+          REPORT: ${{ inputs.pest-report }}
+        run: |
+          if [ ! -s "$REPORT" ]; then echo "::error::pest-report names $REPORT, which the command did not write or left empty"; exit 1; fi
+          if [ "$REPORT" != junit.xml ]; then cp "$REPORT" junit.xml; fi
+
       # Fails when more tests were skipped than tests/skip-baseline.json records. On a pull request it also fails
       # on a band the change adds or edits without an owner and review date (UAMS-Web/uams-claude-skills#1322): the
       # base commit is fetched and passed as --base, and the checkout is the pull request's merge commit, so the
       # diff from the base is the change alone. A push or a scheduled run passes no --base and judges no owner.
       - name: Skip baseline
-        if: ${{ !cancelled() && inputs.pest-command == 'composer test' }}
+        if: ${{ !cancelled() && (inputs.pest-command == 'composer test' || inputs.pest-report != '') }}
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -1014,7 +1031,7 @@ jobs:
       # The share check is skipped, and the step says so, when the summed class time is under the
       # share-floor-seconds input; the 900-second backstop is checked either way.
       - name: Slowest class
-        if: ${{ !cancelled() && inputs.pest-command == 'composer test' }}
+        if: ${{ !cancelled() && (inputs.pest-command == 'composer test' || inputs.pest-report != '') }}
         run: php .claude/skills/pest-testing/scripts/check-slowest-class.php --report=junit.xml --share-ceiling=25 --ceiling=900 --share-floor=${{ inputs.share-floor-seconds }}
 
   encoding-guard:
