@@ -23,7 +23,8 @@ See [Choosing runners for each job](Choosing-runners-for-each-job.md).
 | Input | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `pest` | boolean | `true` | Run the `pest` job. Pass `false` where the suite runs as the caller's own jobs (private submodules, a secret, shards); the skip is accepted by `Chain result`. |
-| `pest-command` | string | `composer test` | The command the `pest` job runs. The default runs with a JUnit report and the skip-baseline and slowest-class checks that read it; any other command runs as given, and those two checks are skipped because no report is written. |
+| `pest-command` | string | `composer test` | The command the `pest` job runs. The default runs with a JUnit report and the skip-baseline and slowest-class checks that read it; any other command runs as given, and those two checks are skipped unless `pest-report` names the report the command writes. |
+| `pest-report` | string | empty | The path of the JUnit report a custom `pest-command` writes, such as `junit.xml` or `build/pest.xml`. Set, the skip-baseline and slowest-class checks run on that report after the command, and the job fails when the command wrote no report or an empty one. Empty skips both checks for a custom command. Ignored with the default command. |
 | `pest-postgres-image` | string | `''` | A postgres image, such as `postgres:17`, that the `pest` job starts as a database service on `127.0.0.1` port `5432`, with no password. The service is Linux only, so a `pest` job that also asks for a Windows or macOS leg fails there. The `changed-tests` and `mutate` jobs get no database; a suite that needs one for them keeps those jobs in the caller. |
 | `pest-postgres-user` | string | `postgres` | The role `pest-postgres-image` creates. It has no password, because the service accepts every connection and lives only for the job. |
 | `pest-postgres-database` | string | `postgres` | The database `pest-postgres-image` creates. |
