@@ -15,6 +15,7 @@ import {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const workflow = readFileSync(join(root, '.github', 'workflows', 'release-bump.yml'), 'utf8').replace(/\r\n/g, '\n')
+const action = readFileSync(join(root, '.github', 'actions', 'release-bump', 'action.yml'), 'utf8').replace(/\r\n/g, '\n')
 const PKG = 'uams-web/aether-people'
 
 // ---------------------------------------------------------------- constraint shapes
@@ -397,6 +398,23 @@ test('neither job reads RUN_REMOTE_CI, so a private package repository gets bump
     assert.doesNotMatch(workflow.replace(/^#.*$/gm, ''), /RUN_REMOTE_CI/)
     const plan = workflow.slice(workflow.indexOf('\n  plan:'), workflow.indexOf('\n  bump:'))
     assert.doesNotMatch(plan, /^\s+if:/m)
+})
+
+test('the action declares every output the workflow reads from it, and each points at its step (#258)', () => {
+    const declared = [...action.slice(action.indexOf('\noutputs:'), action.indexOf('\nruns:')).matchAll(/^ {2}([\w-]+):\n/gm)].map((m) => m[1])
+    assert.ok(declared.includes('matrix'), 'action.yml declares no matrix output')
+    // The workflow's steps that call the action, by id; each `steps.<id>.outputs.<name>` it reads must be declared.
+    const ids = [...workflow.matchAll(/id: (\w+)\n\s+uses: [^\n]*\.github\/actions\/release-bump\n/g)].map((m) => m[1])
+    assert.ok(ids.length >= 1, 'no workflow step calls the action')
+    for (const id of ids) {
+        for (const [, name] of workflow.matchAll(new RegExp(`steps\\.${id}\\.outputs\\.([\\w-]+)`, 'g'))) {
+            assert.ok(declared.includes(name), `steps.${id}.outputs.${name} is read but action.yml declares no ${name} output`)
+        }
+    }
+    // The declared value reads the id of the step that runs the script.
+    const stepId = action.match(/\n {6}id: (\w+)\n {6}shell: bash/)?.[1]
+    assert.ok(stepId, 'the script step has no id')
+    for (const name of declared) assert.match(action, new RegExp(`value: \\$\\{\\{ steps\\.${stepId}\\.outputs\\.${name} \\}\\}`))
 })
 
 test('every input the ticket names exists, and nothing in the workflow merges', () => {
