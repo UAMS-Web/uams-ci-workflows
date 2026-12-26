@@ -30,7 +30,7 @@ on:
         type: boolean
         default: false
       mutate-changed-coverage-command:
-        description: On a pull request or a push, collect coverage only from the test files that cover the changed files, in place of running the whole suite first (UAMS-Web/uams-ci-workflows#162). The command runs with --configuration naming a copy of phpunit.xml whose only suite lists the chosen test files, and writes a PHP coverage report to the path in MUTATE_COVERAGE_OUT, such as vendor/bin/pest --coverage-php="$MUTATE_COVERAGE_OUT". The files are chosen from the report of the base branch's latest full pass, which has to set this input and mutate-shared-coverage to keep one, plus the test files the change touches. A run with no such report, with a test in the report it cannot find, with no test to run, whose chosen tests fail or whose coverage reaches no line of a changed file runs its own initial suite and says so. Empty, the default, changes nothing.
+        description: On a pull request or a push, collect coverage only from the test files that cover the changed files, in place of running the whole suite first (UAMS-Web/uams-ci-workflows#162). The command runs with --configuration naming a copy of phpunit.xml whose only suite lists the chosen test files, and writes a PHP coverage report to the path in MUTATE_COVERAGE_OUT, such as vendor/bin/pest --coverage-php="$MUTATE_COVERAGE_OUT". The files are chosen from the report of the base branch's latest full pass, which has to set this input and mutate-shared-coverage to keep one, plus the test files the change touches, plus the test files changed between the commit the report was built on and the change's base (UAMS-Web/uams-ci-workflows#243). A run with no such report, whose cache entry names no commit, whose report commit is not in the checkout and cannot be fetched, with a test in the report it cannot find, with no test to run, whose chosen tests fail or whose coverage reaches no line of a changed file runs its own initial suite and says so. Empty, the default, changes nothing.
         type: string
         default: ''
       mutate-changed-report-uncovered:
@@ -183,12 +183,21 @@ jobs:
       # mutate-ignore-paths reads whichever of app, src and tests exist and each existing entry of mutate-paths, so
       # a caller whose mutate-paths names a root file has that file's markers read too (UAMS-Web/uams-ci-workflows#176).
       # An entry that is a pathspec exclusion, or that names nothing in the checkout, is left out with a notice.
+      # On a pull request the base commit is fetched and passed as --base, so a marker the change adds or edits must
+      # carry its owner line (UAMS-Web/uams-claude-skills#1322); the checkout is the pull request's merge commit, so
+      # the diff from the base is the change alone. A push or a scheduled run passes no --base and judges no owner.
       - name: Check the annotations
         shell: bash
         env:
           MUTATE_IGNORE_PATHS: ${{ inputs.mutate-ignore-paths }}
           MUTATE_PATHS: ${{ inputs.mutate-paths }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          base=""
+          if [ -n "$BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            base="--base=$BASE_SHA"
+          fi
           paths="$MUTATE_IGNORE_PATHS"
           if [ -z "$paths" ]; then
             for p in app src tests $MUTATE_PATHS; do
@@ -199,7 +208,7 @@ jobs:
               fi
             done
           fi
-          php .claude/skills/pest-testing/scripts/check-mutate-ignore.php $paths
+          php .claude/skills/pest-testing/scripts/check-mutate-ignore.php $base $paths
 
   # Measures how many mutants each `@pest-mutate-ignore` annotation removes (UAMS-Web/uams-ci-workflows#173). The
   # `mutate-ignore` job above reads the marker's text; this one runs the `pest-testing` skill's
