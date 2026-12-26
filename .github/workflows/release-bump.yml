@@ -30,6 +30,11 @@ name: Release bump
 # the workflow does not rewrite, or that uses `patches.lock.json`, gets an issue that says why and no pull request. A
 # second run does nothing in a consumer that already has the branch or an open pull request for the version.
 #
+# The workflow does not read the `RUN_REMOTE_CI` variable (UAMS-Web/uams-ci-workflows#254). It is release automation that
+# runs once per release, not a check on a pull request, so a package repository that is private gets its bump work
+# without setting anything; turning the variable off does not stop it. Remove the `release` trigger from a caller to
+# stop it.
+#
 # `dry-run: true` prints what would be filed and writes nothing. `scripts/release-bump.test.mjs` covers the script and
 # this file.
 
@@ -88,7 +93,6 @@ permissions: {}
 jobs:
   plan:
     name: Plan the moves
-    if: vars.RUN_REMOTE_CI != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -140,7 +144,7 @@ jobs:
   bump:
     name: Move ${{ matrix.repository }}
     needs: plan
-    if: vars.RUN_REMOTE_CI != 'false' && !inputs.dry-run && fromJSON(needs.plan.outputs.matrix).include[0] != null
+    if: ${{ !inputs.dry-run && fromJSON(needs.plan.outputs.matrix).include[0] != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
