@@ -63,3 +63,13 @@ Every entry heading is `## YYYY-MM-DD`, a space, and a short title. Leave exactl
 **Rejected.** Keeping `app-id` and pinning the action: no manual step and no input change, but the deprecation warning stays in every run, the pin is a thing to maintain, and a later bump reopens the question. `@v3` already resolves to a release (v3.5.0) that accepts `app-id`, so nothing is failing in the meantime.
 
 **Companion.** UAMS-Web/uams-ci-workflows#239 and UAMS-Web/uams-ci-workflows#237.
+
+## 2026-12-25 A changed-files `mutate` run also runs the test files changed since the base report (#245)
+
+**Decision.** A changed-files run reads the commit the restored base report was built on (the cache key already carries it), and adds to the chosen test files every test file changed between that commit and the base branch's tip. The test files the change touches are still added, and the report still picks the rest. When the report's commit cannot be fetched, the run falls back as today and runs its own initial suite. The build is #243.
+
+**Why.** The report answers for a test only as the test stood when the report was built, so the tests it cannot speak for are the ones changed since. A test that gained `covers()` after the report, as `OrphanedAncestorResolverTest` did on `UAMS-Web/uams-statamic#2410`, is in that set, and the run now chooses it. It needs no parsing of `covers()` in the chain and nothing from the caller, and it costs no extra coverage run. The accepted limits: a busy week since the last full pass adds test files to the run, and a test that has not changed but now reaches a changed class through a source change since the report is still not chosen, which is the limit the #162 entry already records.
+
+**Rejected.** Reading `covers()` in the checkout: independent of the report's age, but the chain would parse the Pest function, the attribute and the docblock forms, and a form it misses fails the way the bug does, silently. A caller command that lists extra tests: no parsing in the chain, but each caller supplies and maintains one. Rebuilding the report on a push that changes test declarations: a full coverage run each time (about 89 minutes on 4 CPUs for `UAMS-Web/uams-statamic`), and a pull request inside the rebuild window still misses.
+
+**Companion.** UAMS-Web/uams-ci-workflows#243 and UAMS-Web/uams-ci-workflows#245.
