@@ -47,10 +47,16 @@ inputs:
     description: The checkout of the consumer. Used by `apply`.
     default: ''
 
+outputs:
+  matrix:
+    description: The consumers `apply` moves, as a JSON matrix. Written by `plan`. A composite action passes a step output to its caller only when it is declared here.
+    value: ${{ steps.run.outputs.matrix }}
+
 runs:
   using: composite
   steps:
     - name: Release bump (${{ inputs.mode }})
+      id: run
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
