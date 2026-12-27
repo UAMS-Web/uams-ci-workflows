@@ -18,7 +18,7 @@ Every job runs as a matrix over the operating system, and a caller that passes n
      windows-jobs: 'pest mutation-smoke'
    ```
 
-4. **Restore every job's classification:** pass `linux-only: false`. A job classified for all three (`pest`, `mutate-ignore`, `vitest` and `mutation-smoke`) runs on all three runners, and the rest stay on `ubuntu-latest`. `all-platform-jobs` and `windows-jobs` still apply on top.
+4. **Restore every job's classification:** pass `linux-only: false`. A job classified for all three (`pest`, `vitest` and `mutation-smoke`) runs on all three runners, and the rest stay on `ubuntu-latest`. Through v0.39.7 `mutate-ignore` runs on all three as well. `all-platform-jobs` and `windows-jobs` still apply on top.
 
    ```yaml
    with:
