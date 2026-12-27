@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-    apply, branchName, dependencyClosure, isPrerelease, issueBody, issueTitle, lockChanges, phpMinor, plan, pullRequestBody,
+    apply, branchName, dependencyClosure, isPrerelease, issueBody, issueTitle, lockChanges, main, phpMinor, plan, pullRequestBody,
     replaceConstraint, rewriteConstraint, waitForPackagist,
 } from '../.github/actions/release-bump/release-bump.mjs'
 
@@ -160,6 +160,8 @@ function stand(over = {}) {
         if (m) return json(m[1] === '1' ? Object.values(repos).map((r) => r.meta) : [])
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/contents\/composer\.json/.exec(path)
         if (m) return repos[m[1]].composer === undefined ? json({}, 404) : json({ content: b64(repos[m[1]].composer) })
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/contents\/\?ref=main$/.exec(path)
+        if (m) return json((repos[m[1]].files ?? ['composer.json', 'composer.lock']).map((name) => ({ name, type: 'file' })))
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/git\/ref\/heads\//.exec(path)
         if (m) return json(null, repos[m[1]].branch ? 200 : 404)
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/pulls\?/.exec(path)
@@ -208,6 +210,53 @@ test('a dry run lists every consumer with its old and new constraint, and writes
     assert.match(by['UAMS-Web/aether-sso'].action, /^skipped: .*already at or above/)
     assert.match(by['UAMS-Web/uams-statamic'].action, /^would file an issue only: .*issue-only list/)
     assert.match(by['UAMS-Web/aether-seo'].action, /^would file an issue and open a pull request/)
+})
+
+/** Consumers whose root files decide the outcome: patched, without a lock, and one of each fact's opposite. */
+const byFiles = () => ({
+    'UAMS-Web/aether-patched': repo('aether-patched', { require: { [PKG]: '^0.4.1' } }, { files: ['composer.json', 'composer.lock', 'patches.lock.json'] }),
+    'UAMS-Web/aether-nolock': repo('aether-nolock', { require: { [PKG]: '^0.4.1' } }, { files: ['composer.json'] }),
+    'UAMS-Web/aether-plain': repo('aether-plain', { require: { [PKG]: '^0.4.1' } }, { files: ['composer.json', 'composer.lock', 'patches'] }),
+})
+
+test('a dry run plans an issue only for a consumer with a patches lock or no lock, and a pull request for the rest (#263)', async () => {
+    const api = stand({ repos: byFiles() })
+    const { rows } = await plan(options({ dryRun: true }), api)
+    const by = Object.fromEntries(rows.map((r) => [r.repository, r.action]))
+    assert.match(by['UAMS-Web/aether-patched'], /^would file an issue only: .*`patches\.lock\.json` may need relocking/)
+    assert.match(by['UAMS-Web/aether-nolock'], /^would file an issue only: .*no `composer\.lock`/)
+    assert.equal(by['UAMS-Web/aether-plain'], 'would file an issue and open a pull request')
+    assert.deepEqual(api.log, [])
+})
+
+test('a live run does what the dry run planned: those two get their issue and only the third is queued (#263)', async () => {
+    const api = stand({ repos: byFiles() })
+    const { matrix } = await plan(options(), api)
+    assert.deepEqual(matrix.include.map((e) => e.repository), ['UAMS-Web/aether-plain'])
+    const posts = api.log.filter((e) => e.path.endsWith('/issues'))
+    assert.deepEqual(posts.map((e) => e.path), ['/repos/UAMS-Web/aether-patched/issues', '/repos/UAMS-Web/aether-nolock/issues'])
+    assert.match(posts[0].body.body, /A pull request was not opened: it uses `cweagans\/composer-patches`/)
+    assert.match(posts[1].body.body, /A pull request was not opened: the repository has no `composer\.lock`/)
+})
+
+test('a repository whose root cannot be listed stops the plan rather than reading as one without a lock', async () => {
+    const api = stand({ repos: byFiles() })
+    const fetch = (url, init) => (/contents\/\?ref=/.test(url) ? Promise.resolve({ ok: false, status: 404, text: async () => '{}' }) : api.fetch(url, init))
+    await assert.rejects(plan(options({ dryRun: true }), { ...api, fetch }), /the root of UAMS-Web\/aether-patched could not be listed/)
+})
+
+test('the dry-run summary says what only the move step decides, and only when a pull request is planned (#263)', async () => {
+    const summaryOf = async (repos, dryRun) => {
+        const dir = mkdtempSync(join(tmpdir(), 'release-bump-summary-'))
+        const file = join(dir, 'summary.md')
+        const env = { GH_TOKEN: 't', PACKAGE: PKG, RELEASE_TAG: 'v0.4.2', PRERELEASE: 'false', ORGANIZATION: 'UAMS-Web', SELF_REPOSITORY: 'UAMS-Web/aether-people', DRY_RUN: String(dryRun), GITHUB_STEP_SUMMARY: file }
+        await main('plan', env, stand({ repos }))
+        return readFileSync(file, 'utf8')
+    }
+    const { 'UAMS-Web/aether-plain': plain, ...issueOnly } = byFiles()
+    assert.match(await summaryOf(byFiles(), true), /can still end as an issue only\. The move step decides that, when `composer update` fails/)
+    assert.doesNotMatch(await summaryOf(issueOnly, true), /move step decides/)
+    assert.doesNotMatch(await summaryOf({ 'UAMS-Web/aether-plain': plain }, false), /move step decides/)
 })
 
 test('a planted pre-release produces nothing, and does not even read Packagist', async () => {

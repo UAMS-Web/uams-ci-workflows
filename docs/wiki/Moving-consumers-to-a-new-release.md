@@ -77,4 +77,4 @@ A second run does nothing in a repository that already has the branch or an open
 
 ## Checking a release before it matters
 
-Run the workflow with `dry-run: true` against a published release. The job summary lists every consumer with its old and new constraint and what would be done. A release that is a pre-release produces an empty list.
+Run the workflow with `dry-run: true` against a published release. The job summary lists every consumer with its old and new constraint and what would be done. A consumer that has no `composer.lock`, or carries `patches.lock.json`, is listed as an issue only, with the reason. A consumer listed for a pull request can still end as an issue only: the dry run does not run `composer update`, so it cannot see an update that fails, leaves the package below the release, or would move other packages. A release that is a pre-release produces an empty list.
