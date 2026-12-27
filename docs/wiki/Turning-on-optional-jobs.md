@@ -1,4 +1,4 @@
-Several jobs are off until the caller passes `true` for the input of the same name. Most run a command the caller names in a `<job>-command` input. A job switched off reports `skipped`, and `Chain result` accepts that skip; a job switched on and skipped for any other reason fails the chain.
+Several jobs are off until the caller passes `true` for the input of the same name (`integration` switches on two, `integration` and `integration-floor`). Most run a command the caller names in a `<job>-command` input. A job switched off reports `skipped`, and `Chain result` accepts that skip; a job switched on and skipped for any other reason fails the chain.
 
 ## Steps
 
@@ -19,8 +19,11 @@ Several jobs are off until the caller passes `true` for the input of the same na
    | `guard` | a check that no tracked path looks like a secret or personal data | `guard-patterns` (extra patterns, none), `guard-exclude` (exact paths to skip, none) |
    | `dev-lint` | `php -l` on every PHP file under the development PHP | `dev-lint-exclude` (paths to skip, none) |
    | `changed-tests` | a pull request's changed test files against the base branch's source, reporting each file; on by default, so `changed-tests: false` turns it off | `changed-tests-paths` (`tests/Unit`) |
+   | `spell` | the caller's cspell over a pull request's changed files, or the command on any other event ([details](#checking-spelling-and-parallel-safety)) | `spell-command` (`npm run spell`) |
+   | `parallel-safety` | the caller's script that finds tests unsafe to run in parallel ([details](#checking-spelling-and-parallel-safety)) | `parallel-safety-script` (`scripts/check-parallel-safe-tests.php`) |
+   | `integration` | the Integration suite at the current versions and at the floor, on Linux (step 4) | none; `integration-floor-php` and `integration-floor-wordpress` are required |
 
-2. **Switch each on, and name a command where it has no default.** A job switched on with an empty command fails with `<job> is on but <job>-command is empty`.
+2. **Switch each on, and name a command where it has no default.** `encoding-guard`, `mutation-smoke`, `floor-lint`, `download-archive` and `phpcs` fail with `<job> is on but <job>-command is empty` when the command is empty. `vitest`, `vite-build`, `browser-tests` and `spell` do not check: an empty command there runs nothing and passes, so leave the input out rather than passing an empty value.
 
    ```yaml
    with:
@@ -53,7 +56,7 @@ Several jobs are off until the caller passes `true` for the input of the same na
      integration-floor-wordpress: '6.8'
    ```
 
-**Note:** `guard-patterns` adds to the built-in patterns (`wp-config.php`, `.sql`, `.csv`, `.tsv`, `.xlsx`, `.env`, `.pem`, `.key`) and never replaces them. A tracked `.env.example` is the one name the built-in `.env` pattern lets through. `dev-lint` always skips `vendor` and `node_modules`.
+**Note:** `guard-patterns` adds to the built-in patterns (`wp-config.php`, `.sql` and `.sql.gz`, `.csv`, `.tsv`, `.xls` and `.xlsx`, `.env` and `.env.<anything>`, `.pem`, `.key`) and never replaces them. A tracked `.env.example` is the one name the built-in `.env` pattern lets through. `dev-lint` always skips `vendor` and `node_modules`.
 
 ## Reference
 
@@ -81,7 +84,7 @@ The text after the colon is the reason. StrykerJS records an annotation with no 
 
 ## Callers whose `engines` require a newer npm
 
-`vitest`, `vite-build`, `browser-tests` and `js-mutation` run `npm ci` on the npm that the runner's Node 22 ships, which was 10.9.9 on 2026-12-24. A repository whose `package.json` `engines` require npm 11 or newer fails there:
+`vitest`, `vite-build`, `browser-tests`, `js-mutation` and `spell` run `npm ci` on the npm that the runner's Node 22 ships, which was 10.9.9 on 2026-12-24. A repository whose `package.json` `engines` require npm 11 or newer fails there:
 
 ```text
 npm error code EBADENGINE
