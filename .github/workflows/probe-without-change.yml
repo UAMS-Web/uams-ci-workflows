@@ -1,0 +1,36 @@
+name: Probe tests without the change
+# Scratch workflow for the test plans of #281, #282 and #284. Never to be merged.
+on:
+  push:
+    branches: [probe-tests-without-change]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: New tests without the change
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: '22' }
+      - run: |
+          base=59d20700b2dbb4b88d885f5b03cf9a3070f64a84
+          bad=0
+          probe() {
+            n=$1; head=$2; test=$3; shift 3
+            echo "=== #$n $head"
+            git checkout -qf "$head"
+            if node --test "$test" > with.log 2>&1; then echo "with the change: passes"; else echo "with the change: FAILS"; bad=1; fi
+            grep -E '^. (tests|pass|fail) ' with.log
+            git checkout -q "$base" -- "$@"
+            git diff --stat HEAD
+            if node --test "$test" > without.log 2>&1; then echo "without the change: PASSES"; bad=1; else echo "without the change: fails"; fi
+            grep -E '^. (tests|pass|fail) ' without.log
+            sed -n '/failing tests/,$p' without.log | grep -vE '^ +at ' | head -120
+          }
+          probe 281 1327f4c2f7682ed6f50acb872abef388c424706e scripts/release-bump.test.mjs .github/actions/release-bump/release-bump.mjs
+          probe 282 fd05bc130a54d2745aa817220a726da68e839acb scripts/js-mutate.test.mjs .github/actions/js-mutate/js-mutate.mjs
+          probe 284 784b18e9f5dc61a000d25e9b79e2c8faa3e6886e scripts/wordpress-integration.test.mjs .github/actions/wordpress-integration/download-wordpress.sh .github/actions/wordpress-integration/start-database.sh
+          exit $bad
