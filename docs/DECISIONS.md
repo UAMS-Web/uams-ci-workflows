@@ -73,3 +73,13 @@ Every entry heading is `## YYYY-MM-DD`, a space, and a short title. Leave exactl
 **Rejected.** Reading `covers()` in the checkout: independent of the report's age, but the chain would parse the Pest function, the attribute and the docblock forms, and a form it misses fails the way the bug does, silently. A caller command that lists extra tests: no parsing in the chain, but each caller supplies and maintains one. Rebuilding the report on a push that changes test declarations: a full coverage run each time (about 89 minutes on 4 CPUs for `UAMS-Web/uams-statamic`), and a pull request inside the rebuild window still misses.
 
 **Companion.** UAMS-Web/uams-ci-workflows#243 and UAMS-Web/uams-ci-workflows#245.
+
+## 2026-12-27 Jobs of a few seconds share a runner, and a job with nothing to do starts none (#273)
+
+**Decision.** The checks of `synced-files`, `no-emoji`, `no-em-dashes` and `aggregate-needs` are named steps of one job, `tracked-files`, each run whether or not an earlier one failed. `pint` no longer waits for the synced files check. `changed-tests` starts only on a pull request, `mutate-coverage` only on a full pass that shares its report, and `mutate-plan` not on a changed-files run with `mutate-shards` at 1, whose one fixed plan `mutate` then uses itself.
+
+**Why.** Each of these jobs took three to ten seconds and waited for a runner of its own. #174 kept `changed-tests` running on a push for a caller whose `needs:` reads its result; such a caller reads the call job, which a skipped job inside it does not fail, and `result` accepts the skip under the job's own condition and no other.
+
+**Rejected.** Keeping four jobs and one shared checkout: a job cannot share another's runner. Stopping at the first failed step: a run would report one fault where it reported four. Accepting the old job names in `all-platform-jobs` and `windows-jobs` as the new one: a second name for one job that nothing would ever retire, so an old name fails and says what to write.
+
+**Companion.** UAMS-Web/uams-ci-workflows#273.

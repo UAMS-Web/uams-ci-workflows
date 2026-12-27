@@ -5,18 +5,15 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | Job id | Check name | Runners | Switched by |
 | --- | --- | --- | --- |
 | `composer-validate` | Composer validate (composer.lock freshness) | Linux only | `php-checks` |
-| `synced-files` | Synced files (no hand-edited rules or skills) | Linux only | always on |
-| `no-emoji` | No emoji in durable records | Linux only | always on |
-| `no-em-dashes` | No em dashes in durable records | Linux only | always on |
-| `aggregate-needs` | Aggregate needs | Linux only | always on |
+| `tracked-files` | Tracked files (synced copies, emoji, em dashes, aggregate needs) | Linux only | always on |
 | `pint` | Pint | Linux only | `php-checks` |
 | `rector` | Rector | Linux only | `php-checks` |
 | `phpstan` | PHPStan | Linux only | `php-checks` |
 | `mutation` | Mutation (calls `mutate.yml`; holds the five jobs below) | none of its own | `mutate` or `mutate-ignore` |
 | `mutate-ignore` | Mutation annotations (none inert) | all three | `mutate` or `mutate-ignore` |
 | `mutate-ignore-breadth` | Mutation annotations (breadth) | Linux only | `mutate` |
-| `mutate-plan` | Plan the mutation shards | `ubuntu-latest` only | `mutate` |
-| `mutate-coverage` | Coverage report for the mutation shards | `ubuntu-latest` only | `mutate` |
+| `mutate-plan` | Plan the mutation shards | `ubuntu-latest` only | `mutate`; on a changed-files run only when `mutate-shards` is not `1` |
+| `mutate-coverage` | Coverage report for the mutation shards | `ubuntu-latest` only | `mutate` with `mutate-shared-coverage`, on a scheduled or dispatched run only |
 | `mutate` | Mutation score (changed files or full pass, with PCOV) | `ubuntu-latest` only, whatever the inputs | `mutate` |
 | `pest` | Pest | all three | `pest` |
 | `encoding-guard` | Encoding guard | Linux only | `encoding-guard` |
@@ -31,7 +28,7 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `phpcs` | phpcs (WordPress security sniffs) | Linux only | `phpcs` |
 | `guard` | Guard against tracked secrets or personal data | Linux only | `guard` |
 | `dev-lint` | PHP lint (development PHP) | Linux only | `dev-lint` |
-| `changed-tests` | Changed tests against base | Linux only | `changed-tests` |
+| `changed-tests` | Changed tests against base | Linux only | `changed-tests`, on a pull request only |
 | `spell` | Spell check | Linux only | `spell` |
 | `parallel-safety` | Parallel-safe tests | Linux only | `parallel-safety` |
 | `integration` | Integration | Linux only | `integration` |
@@ -39,6 +36,21 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `result` | Chain result | `ubuntu-latest` | always runs (`if: always()`) |
 
 A check name is followed by its runner, `(<operating system>)`, and a mutation shard adds `, shard <n> of <count>`. Called from a caller's `checks` job, each reports as `checks / <check name> (<operating system>)`. The five mutation jobs sit inside the `mutation` call job, which `ci.yml` runs after `rector` and `phpstan`, so their checks read `checks / Mutation / <check name> (<operating system>)`. Since v0.22.0 `mutate-ignore` and `mutate-plan` wait for `rector` and `phpstan` as well, where before only `mutate` and `mutate-coverage` did.
+
+## Tracked files
+
+`tracked-files` runs the checks that only read tracked files, each as a step of its own name, so the run asks for one runner instead of one for each check:
+
+| Step | What fails it |
+| --- | --- |
+| Synced files (no hand-edited rules or skills) | a synced rule or skill edited by hand |
+| Workflow copies | a copy of a shared workflow that differs from its template |
+| Registered patches | a patch a locked `uams-web/patches-*` package declares and `patches.lock.json` does not record |
+| No emoji in durable records | a banned glyph in prose |
+| No em dashes in durable records | an em dash outside the rule's carve-outs and the recorded baseline |
+| Aggregate needs | a job missing from the `needs:` list of `CI`, or a required check name no job reports |
+
+Every step runs whether or not an earlier one failed, so one run reports every fault, and any fault fails the job and `Chain result`. `pint` and the jobs after it do not wait for this job. Added after v0.39.7: earlier tags ran these as the four jobs `synced-files`, `no-emoji`, `no-em-dashes` and `aggregate-needs`, and `pint` waited for `synced-files`. A leg input that still names one of the four fails the job ([Troubleshooting](Troubleshooting.md#a-leg-input-names-a-job-that-is-now-a-step)).
 
 ## Annotation breadth
 
@@ -48,7 +60,7 @@ Two jobs check the `@pest-mutate-ignore` annotations. `mutate-ignore` reads each
 
 ## Chain result
 
-`result` needs every job and runs `if: always()`. It prints each needed job and its result, and fails unless each one succeeded. A `skipped` result is accepted only for a job whose input switched it off; `skipped` for any other reason, and `cancelled`, fail it. A caller's `CI` job needs the call, so `CI` passes only when `Chain result` did ([Calling the CI chain](Calling-the-CI-chain.md)).
+`result` needs every job and runs `if: always()`. It prints each needed job and its result, and fails unless each one succeeded. A `skipped` result is accepted only for a job whose input switched it off, and for `changed-tests` on an event that is not a pull request; `skipped` for any other reason, and `cancelled`, fail it. A caller's `CI` job needs the call, so `CI` passes only when `Chain result` did ([Calling the CI chain](Calling-the-CI-chain.md)).
 
 ## PHP version
 
