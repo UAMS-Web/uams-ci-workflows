@@ -1888,9 +1888,10 @@ jobs:
         shell: bash
     steps:
       # A pull request needs the base branch to list its changed files, which a shallow checkout lacks.
+      # The depths are quoted: an unquoted 0 is falsy, so the expression would give 1 on every event.
       - uses: actions/checkout@v7
         with:
-          fetch-depth: ${{ startsWith(github.event_name, 'pull_request') && 0 || 1 }}
+          fetch-depth: ${{ startsWith(github.event_name, 'pull_request') && '0' || '1' }}
 
       - uses: actions/setup-node@v7
         with:
