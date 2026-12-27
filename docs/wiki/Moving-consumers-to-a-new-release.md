@@ -59,7 +59,9 @@ Then `composer update <package> --with-dependencies --no-install` runs on a runn
 
 Each issue is of type Task, carries the `afk` label, and goes on the organization project as `Todo` (`In Progress` once its pull request is open). The pull request is opened ready from `bump/<package>-<version>` and closes the issue.
 
-A second run does nothing in a repository that already has the branch or an open pull request for the version, and does not file an issue that is already open.
+A second run does nothing in a repository that already has an open pull request for the version, and does not file an issue that is already open. A repository that has the branch but no open pull request is skipped with a warning that names the branch: open a pull request from it, or delete the branch and run the workflow again.
+
+A request that GitHub refuses fails the run and is named in the error. A `404` on filing an issue or opening a pull request means the App cannot reach that repository.
 
 ## Inputs
 
