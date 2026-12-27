@@ -37,6 +37,12 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 
 A check name is followed by its runner, `(<operating system>)`, and a mutation shard adds `, shard <n> of <count>`. Called from a caller's `checks` job, each reports as `checks / <check name> (<operating system>)`. The five mutation jobs sit inside the `mutation` call job, which `ci.yml` runs after `rector` and `phpstan`, so their checks read `checks / Mutation / <check name> (<operating system>)`. Since v0.22.0 `mutate-ignore` and `mutate-plan` wait for `rector` and `phpstan` as well, where before only `mutate` and `mutate-coverage` did.
 
+## Order
+
+The jobs start side by side. Only `mutation` waits, for `rector` and `phpstan`, and `mutation-smoke`, for `rector`: a mutation run is the longest job, and a fault either of the two reports usually changes the code it would mutate. `result` waits for every job.
+
+A red `pint`, `rector` or `phpstan` therefore no longer keeps `pest` and the other jobs from running, so one run reports more of what is wrong and uses more runner time when one of them fails. Added after v0.39.7: earlier tags ran `composer-validate`, `pint`, then `rector` and `phpstan`, then `pest` and the rest, each waiting for the one before.
+
 ## Tracked files
 
 `tracked-files` runs the checks that only read tracked files, each as a step of its own name, so the run asks for one runner instead of one for each check:
@@ -50,7 +56,7 @@ A check name is followed by its runner, `(<operating system>)`, and a mutation s
 | No em dashes in durable records | an em dash outside the rule's carve-outs and the recorded baseline |
 | Aggregate needs | a job missing from the `needs:` list of `CI`, or a required check name no job reports |
 
-Every step runs whether or not an earlier one failed, so one run reports every fault, and any fault fails the job and `Chain result`. `pint` and the jobs after it do not wait for this job. Added after v0.39.7: earlier tags ran these as the four jobs `synced-files`, `no-emoji`, `no-em-dashes` and `aggregate-needs`, and `pint` waited for `synced-files`. A leg input that still names one of the four fails the job ([Troubleshooting](Troubleshooting.md#a-leg-input-names-a-job-that-is-now-a-step)).
+Every step runs whether or not an earlier one failed, so one run reports every fault, and any fault fails the job and `Chain result`. No job waits for this one. Added after v0.39.7: earlier tags ran these as the four jobs `synced-files`, `no-emoji`, `no-em-dashes` and `aggregate-needs`, and `pint` waited for `synced-files`. A leg input that still names one of the four fails the job ([Troubleshooting](Troubleshooting.md#a-leg-input-names-a-job-that-is-now-a-step)).
 
 ## Annotation breadth
 
