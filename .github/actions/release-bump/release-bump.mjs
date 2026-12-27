@@ -288,6 +288,19 @@ async function readComposer(api, repo) {
     }
 }
 
+const NO_LOCK = 'the repository has no `composer.lock` to move'
+const PATCHES_LOCK = 'it uses `cweagans/composer-patches` and `patches.lock.json` may need relocking, which this workflow does not do'
+
+/** Why the files at a repository's root rule out a pull request, or null. `has` answers for one file name. */
+const fileReason = (has) => (!has('composer.lock') ? NO_LOCK : has('patches.lock.json') ? PATCHES_LOCK : null)
+
+/** The names of the files at the root of a repository's default branch. */
+async function rootFiles(api, repo) {
+    const entries = await api.get(`/repos/${repo.full_name}/contents/?ref=${encodeURIComponent(repo.default_branch)}`)
+    if (!Array.isArray(entries)) throw new Error(`the root of ${repo.full_name} could not be listed`)
+    return new Set(entries.map((e) => e.name))
+}
+
 /** An open pull request or a branch for this version, or an open issue with the title. */
 async function existing(api, repo, pkg, tag) {
     const branch = branchName(pkg, tag)
@@ -358,6 +371,8 @@ async function fileIssue(api, o, repo, body) {
 
 // ---------------------------------------------------------------- the modes
 
+const WOULD_OPEN = 'would file an issue and open a pull request'
+
 const split = (text) => String(text ?? '').split(/[\s,]+/).filter(Boolean)
 
 /**
@@ -390,7 +405,11 @@ export async function plan(o, deps) {
             continue
         }
         const forced = issueOnly.has(repo.full_name.toLowerCase()) || issueOnly.has(repo.name.toLowerCase())
-        const reason = verdict.kind === 'issue-only' ? verdict.reason : forced ? 'this repository is on the issue-only list, because its lock moves follow a set order' : null
+        let reason = verdict.kind === 'issue-only' ? verdict.reason : forced ? 'this repository is on the issue-only list, because its lock moves follow a set order' : null
+        if (!reason) {
+            const files = await rootFiles(api, repo)
+            reason = fileReason((name) => files.has(name))
+        }
         if (reason) {
             if (found.issue) {
                 rows.push({ ...row, action: `skipped: issue #${found.issue.number} is already open` })
@@ -406,7 +425,7 @@ export async function plan(o, deps) {
             rows.push(row)
             continue
         }
-        row.action = o.dryRun ? 'would file an issue and open a pull request' : 'queued for the pull request'
+        row.action = o.dryRun ? WOULD_OPEN : 'queued for the pull request'
         rows.push(row)
         include.push({
             repository: repo.full_name,
@@ -448,10 +467,9 @@ export async function apply(o, deps) {
         return { outcome: 'issue-only', reason, issue: number }
     }
 
-    if (!lockBefore) return issueOnly('the repository has no `composer.lock` to move')
-    if (existsSync(join(o.dir, 'patches.lock.json'))) {
-        return issueOnly('it uses `cweagans/composer-patches` and `patches.lock.json` may need relocking, which this workflow does not do')
-    }
+    // The plan has already read these from the default branch; the checkout may be newer.
+    const blocked = fileReason((name) => existsSync(join(o.dir, name)))
+    if (blocked) return issueOnly(blocked)
 
     writeFileSync(composerPath, replaceConstraint(original, o.pkg, consumer.from, consumer.to))
     try {
@@ -510,6 +528,12 @@ const table = (rows) => {
     ].join('\n')
 }
 
+/** What a dry run cannot know, for the rows planned as a pull request. Empty when there are none. */
+const dryRunNote = (rows) =>
+    rows.some((r) => r.action === WOULD_OPEN)
+        ? `A row that "${WOULD_OPEN}" can still end as an issue only. The move step decides that, when \`composer update\` fails, leaves the package below the release, or would move other packages.\n`
+        : ''
+
 export async function main(mode, env, deps) {
     const summary = (text) => env.GITHUB_STEP_SUMMARY && appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n`)
     const output = (name, value) => env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, `${name}=${value}\n`)
@@ -535,6 +559,8 @@ export async function main(mode, env, deps) {
         output('matrix', JSON.stringify(result.matrix))
         summary(`## Moving consumers of \`${o.pkg}\` to ${o.tag}${o.dryRun ? ' (dry run)' : ''}\n`)
         summary(result.skipped ? `${result.skipped}.` : table(result.rows))
+        const note = o.dryRun ? dryRunNote(result.rows) : ''
+        if (note) summary(note)
         return result
     }
     if (mode === 'apply') {
