@@ -147,3 +147,4 @@ jobs:
         run: |
           echo "call=$RESULT"
           [ "$RESULT" = success ]
+# Second push, which replaces the first run.
