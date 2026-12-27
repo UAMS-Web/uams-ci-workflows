@@ -115,12 +115,17 @@ test('a pull request that changes no JavaScript source passes with nothing to mu
     assert.match(result.notes.join(' '), /nothing is mutated/)
 })
 
-test('a pull request fails on a path that matches no tracked JavaScript source file, and names that path only', () => {
+test('a run fails on a path that matches no tracked JavaScript source file, and names that path only', () => {
     const changed = { EVENT_NAME: 'pull_request', BASE_SHA: BASE, HEAD_SHA: HEAD }
     const git = repo({ changed: ['README.md'], tracked: ['src/a.mjs', 'lib/a.test.mjs', 'README.md'] })
     assert.throws(() => plan({ ...changed, PATHS: 'scr' }, { ...configured, git }), /no tracked JavaScript file under scr;/)
     assert.throws(() => plan({ ...changed, PATHS: 'src lib' }, { ...configured, git }), /no tracked JavaScript file under lib;/)
     assert.equal(plan({ ...changed, PATHS: 'src' }, { ...configured, git }).run, false)
+    // A path that does select a file does not hide the one beside it that selects none.
+    const edited = repo({ changed: ['src/a.mjs'], tracked: ['src/a.mjs'] })
+    assert.throws(() => plan({ ...changed, PATHS: 'src scr' }, { ...configured, git: edited }), /no tracked JavaScript file under scr;/)
+    assert.throws(() => plan({ EVENT_NAME: 'schedule', PATHS: 'src scr' }, { ...configured, git: edited }), /no tracked JavaScript file under scr;/)
+    assert.deepEqual(plan({ ...changed, PATHS: 'src' }, { ...configured, git: edited }).files, ['src/a.mjs'])
 })
 
 test('a full run with no JavaScript file under the named paths is a setup error', () => {
@@ -196,6 +201,7 @@ test('a report whose mutants all ended in an error fails, and one that also meas
     const broken = checkReport(report(mutant('RuntimeError', 1), mutant('CompileError', 2)))
     assert.equal(broken.failures.length, 1)
     assert.match(broken.failures[0], /every one of the 2 mutants ended in a runtime or compile error/)
+    assert.equal(broken.invalid, 2)
     assert.deepEqual(checkReport(report(mutant('RuntimeError', 1), mutant('Killed', 2))).failures, [])
     assert.deepEqual(checkReport(report(mutant('RuntimeError', 1), mutant('Ignored', 2, { statusReason: 'r' }))).failures, [])
     assert.deepEqual(checkReport(report(mutant('Ignored', 2, { statusReason: 'r' }))).failures, [])
