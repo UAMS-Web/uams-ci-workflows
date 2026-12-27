@@ -1135,7 +1135,9 @@ jobs:
       - name: Run the JS unit tests
         env:
           COMMAND: ${{ inputs.vitest-command }}
-        run: bash -c "$COMMAND"
+        run: |
+          if [ -z "$COMMAND" ]; then echo "::error::vitest is on but vitest-command is empty"; exit 1; fi
+          bash -c "$COMMAND"
 
   vite-build:
     name: Vite build (${{ matrix.os }})
@@ -1212,7 +1214,9 @@ jobs:
       - name: Build the assets
         env:
           COMMAND: ${{ inputs.vite-build-command }}
-        run: bash -c "$COMMAND"
+        run: |
+          if [ -z "$COMMAND" ]; then echo "::error::vite-build is on but vite-build-command is empty"; exit 1; fi
+          bash -c "$COMMAND"
 
   browser-tests:
     name: Browser tests (${{ matrix.os }})
@@ -1307,7 +1311,9 @@ jobs:
       - name: Run the browser tests
         env:
           COMMAND: ${{ inputs.browser-tests-command }}
-        run: bash -c "$COMMAND"
+        run: |
+          if [ -z "$COMMAND" ]; then echo "::error::browser-tests is on but browser-tests-command is empty"; exit 1; fi
+          bash -c "$COMMAND"
 
   compatibility-highest:
     name: Compatibility highest statamic/cms (${{ matrix.os }})
@@ -1916,6 +1922,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           COMMAND: ${{ inputs.spell-command }}
         run: |
+          # Checked on a pull request too, where the command does not run, so the mistake shows before the merge.
+          if [ -z "$COMMAND" ]; then echo "::error::spell is on but spell-command is empty"; exit 1; fi
           if [[ "$EVENT" != pull_request* ]]; then
             echo "$EVENT run: running the whole-tree command: $COMMAND"
             bash -c "$COMMAND"
