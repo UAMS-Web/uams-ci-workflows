@@ -82,6 +82,10 @@ describe('a leg input that names no job', () => {
         assert.deepEqual(step.env.JOBS.split(' ').sort(), reads.sort())
     })
 
+    it('uses no form macOS bash 3.2 lacks, since a caller can name tracked-files for a macOS leg', () => {
+        assert.doesNotMatch(step.run.replace(/^\s*#.*$/gm, ''), /\$\{\w+(,,|\^\^)|mapfile|readarray|declare -A/)
+    })
+
     it('reads both leg inputs', () => {
         assert.equal(step.env.LEGS, '${{ inputs.all-platform-jobs }} ${{ inputs.windows-jobs }}')
     })

@@ -486,7 +486,7 @@ on:
         type: string
         default: ''
       changed-tests:
-        description: Run the changed-tests job, which runs a pull request's changed test files against the base branch's source and reports each file (UAMS-Web/uams-claude-skills#876, decided on UAMS-Web/uams-claude-skills#865). It reports and never gates, so only a comparison that could not run fails it. On an event other than a pull request it passes without checking out or installing anything (UAMS-Web/uams-ci-workflows#174). On by default (UAMS-Web/uams-claude-skills#1090); pass `false` to turn it off, as a suite whose unit tests need a database or host application must. Needs the `pest-testing` skill's changed-tests-against-base.mjs.
+        description: Run the changed-tests job, which runs a pull request's changed test files against the base branch's source and reports each file (UAMS-Web/uams-claude-skills#876, decided on UAMS-Web/uams-claude-skills#865). It reports and never gates, so only a comparison that could not run fails it. On an event other than a pull request the job is skipped, and the result job accepts that skip (UAMS-Web/uams-ci-workflows#273). On by default (UAMS-Web/uams-claude-skills#1090); pass `false` to turn it off, as a suite whose unit tests need a database or host application must. Needs the `pest-testing` skill's changed-tests-against-base.mjs.
         type: boolean
         default: true
       changed-tests-paths:
@@ -652,7 +652,8 @@ jobs:
           JOBS: composer-validate tracked-files pint rector phpstan mutation-smoke pest encoding-guard vitest vite-build browser-tests compatibility-highest js-mutation floor-lint download-archive phpcs guard dev-lint changed-tests spell parallel-safety integration integration-floor mutate-ignore mutate-ignore-breadth
         run: |
           failed=0
-          IFS=' ' read -r -d '' -a names < <(printf '%s' "${LEGS,,}") || true
+          # `tr` and not `${LEGS,,}`: macOS ships bash 3.2, which has no such form.
+          IFS=' ' read -r -d '' -a names < <(printf '%s' "$LEGS" | tr '[:upper:]' '[:lower:]') || true
           for id in "${names[@]}"; do
             case " $JOBS " in *" $id "*) continue ;; esac
             case "$id" in
