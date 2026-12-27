@@ -23,7 +23,7 @@ Several jobs are off until the caller passes `true` for the input of the same na
    | `parallel-safety` | the caller's script that finds tests unsafe to run in parallel ([details](#checking-spelling-and-parallel-safety)) | `parallel-safety-script` (`scripts/check-parallel-safe-tests.php`) |
    | `integration` | the Integration suite at the current versions and at the floor, on Linux (step 4) | none; `integration-floor-php` and `integration-floor-wordpress` are required |
 
-2. **Switch each on, and name a command where it has no default.** `encoding-guard`, `mutation-smoke`, `floor-lint`, `download-archive` and `phpcs` fail with `<job> is on but <job>-command is empty` when the command is empty. `vitest`, `vite-build`, `browser-tests` and `spell` do not check: an empty command there runs nothing and passes, so leave the input out rather than passing an empty value.
+2. **Switch each on, and name a command where it has no default.** `encoding-guard`, `mutation-smoke`, `floor-lint`, `download-archive` and `phpcs` fail with `<job> is on but <job>-command is empty` when the command is empty. `vitest`, `vite-build`, `browser-tests` and `spell` have a default command, so leave the input out to run it. After v0.39.6 an empty value there fails with the same line, on every event; up to v0.39.6 it runs nothing and passes.
 
    ```yaml
    with:
