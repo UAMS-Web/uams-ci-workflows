@@ -116,7 +116,14 @@ export function plan(env, deps = {}) {
         kind = 'full'
     }
 
-    const candidates = kind === 'changed' ? vcs.changed(env.BASE_SHA, env.HEAD_SHA || 'HEAD') : vcs.tracked()
+    // Checked on every run: a misspelled or renamed path beside a good one selects nothing, and the good one hides it.
+    const tracked = vcs.tracked()
+    const unmatched = paths.filter((path) => selectFiles(tracked, [path]).length === 0)
+    if (unmatched.length > 0) {
+        throw new Error(`no tracked JavaScript file under ${unmatched.join(', ')}; name the directories that hold the first-party source in the paths input`)
+    }
+
+    const candidates = kind === 'changed' ? vcs.changed(env.BASE_SHA, env.HEAD_SHA || 'HEAD') : tracked
     const files = selectFiles(candidates, paths)
 
     const comma = files.find((file) => file.includes(','))
@@ -125,9 +132,6 @@ export function plan(env, deps = {}) {
     }
 
     if (files.length === 0) {
-        if (kind === 'full') {
-            throw new Error(`no tracked JavaScript file under ${paths.join(', ')}; name the directories that hold the first-party source in the paths input`)
-        }
         notes.push(`the change adds or edits no JavaScript source file under ${paths.join(', ')}, so nothing is mutated`)
     }
 
@@ -136,6 +140,8 @@ export function plan(env, deps = {}) {
 
 const DETECTED = new Set(['Killed', 'Timeout'])
 const UNDETECTED = new Set(['Survived', 'NoCoverage'])
+// StrykerJS could not run a mutant with one of these, so it says nothing about the tests.
+const INVALID = new Set(['RuntimeError', 'CompileError'])
 
 /** Reads a Stryker mutation-testing-report-schema document and returns what the job reports and fails on. */
 export function checkReport(report, options = {}) {
@@ -172,7 +178,12 @@ export function checkReport(report, options = {}) {
     const undetected = Object.entries(counts).filter(([status]) => UNDETECTED.has(status)).reduce((sum, [, n]) => sum + n, 0)
     const score = detected + undetected === 0 ? null : (detected / (detected + undetected)) * 100
 
+    const invalid = Object.entries(counts).filter(([status]) => INVALID.has(status)).reduce((sum, [, n]) => sum + n, 0)
+
     const failures = []
+    if (total > 0 && invalid === total) {
+        failures.push(`every one of the ${total} mutants ended in a runtime or compile error, so no test was measured: read the StrykerJS output above`)
+    }
     for (const s of survivors) {
         failures.push(`${s.file}:${s.line} ${s.status} ${s.mutator}${s.replacement ? ` -> ${s.replacement}` : ''}: kill it with a test, remove the code, or annotate it with \`// Stryker disable next-line ${s.mutator}: <reason>\``)
     }
@@ -183,7 +194,7 @@ export function checkReport(report, options = {}) {
         failures.push(`${b.key} ignores ${b.count} mutants, over the limit of ${breadthLimit}: narrow the annotation to the mutator it explains`)
     }
 
-    return { total, counts, score, survivors, unreasoned, broad, failures }
+    return { total, counts, invalid, score, survivors, unreasoned, broad, failures }
 }
 
 function table(result, kind, files) {
@@ -192,12 +203,12 @@ function table(result, kind, files) {
         '',
         `Run: ${kind === 'changed' ? 'changed files' : 'every file under the named paths'} (${files} file${files === 1 ? '' : 's'}).`,
         '',
-        '| Mutants | Killed | Timeout | Survived | No coverage | Ignored | Score |',
-        '| --- | --- | --- | --- | --- | --- | --- |',
-        `| ${result.total} | ${result.counts.Killed ?? 0} | ${result.counts.Timeout ?? 0} | ${result.counts.Survived ?? 0} | ${result.counts.NoCoverage ?? 0} | ${result.counts.Ignored ?? 0} | ${result.score === null ? 'n/a' : `${result.score.toFixed(2)}%`} |`,
+        '| Mutants | Killed | Timeout | Survived | No coverage | Ignored | Errors | Score |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |',
+        `| ${result.total} | ${result.counts.Killed ?? 0} | ${result.counts.Timeout ?? 0} | ${result.counts.Survived ?? 0} | ${result.counts.NoCoverage ?? 0} | ${result.counts.Ignored ?? 0} | ${result.invalid} | ${result.score === null ? 'n/a' : `${result.score.toFixed(2)}%`} |`,
     ]
     if (result.failures.length > 0) {
-        lines.push('', '### Unexplained survivors', '', ...result.failures.map((failure) => `- ${failure}`))
+        lines.push('', '### What failed', '', ...result.failures.map((failure) => `- ${failure}`))
     }
     return `${lines.join('\n')}\n`
 }
@@ -243,7 +254,7 @@ export function main(mode, env, deps = {}) {
                 log(`::notice::${message} for the changed files`)
             }
             summarize(env, table(result, kind, Number(env.COUNT ?? 0)))
-            log(`Mutants ${result.total}, killed ${result.counts.Killed ?? 0}, timeout ${result.counts.Timeout ?? 0}, survived ${result.counts.Survived ?? 0}, no coverage ${result.counts.NoCoverage ?? 0}, ignored ${result.counts.Ignored ?? 0}, score ${result.score === null ? 'n/a' : `${result.score.toFixed(2)}%`}.`)
+            log(`Mutants ${result.total}, killed ${result.counts.Killed ?? 0}, timeout ${result.counts.Timeout ?? 0}, survived ${result.counts.Survived ?? 0}, no coverage ${result.counts.NoCoverage ?? 0}, ignored ${result.counts.Ignored ?? 0}, errors ${result.invalid}, score ${result.score === null ? 'n/a' : `${result.score.toFixed(2)}%`}.`)
             for (const failure of result.failures) log(`::error::${failure}`)
             return result.failures.length === 0 ? 0 : 1
         }

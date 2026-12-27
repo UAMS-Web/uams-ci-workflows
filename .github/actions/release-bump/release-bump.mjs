@@ -251,7 +251,8 @@ function client(env, { fetch, sleep }) {
                 await sleep(2000 * attempt)
                 continue
             }
-            if (!response.ok && response.status !== 404) {
+            // Only a read may find nothing. A write answered with 404 wrote nothing: the App cannot reach the repository.
+            if (!response.ok && !(method === 'GET' && response.status === 404)) {
                 throw new HttpError(method, path, response.status, text.slice(0, 300))
             }
             return { status: response.status, json: text ? JSON.parse(text) : null }
@@ -318,15 +319,22 @@ async function existing(api, repo, pkg, tag) {
 export async function waitForPackagist(pkg, tag, { fetch, sleep, minutes, interval = 30_000 }) {
     const want = cleanVersion(tag)
     const deadline = Math.ceil((minutes * 60_000) / interval)
+    let failure = ''
     for (let attempt = 1; attempt <= Math.max(deadline, 1); attempt++) {
-        const response = await fetch(`${PACKAGIST}/p2/${pkg}.json`, { headers: { 'user-agent': 'uams-ci-workflows-release-bump' } })
-        if (response.ok) {
-            const versions = (await response.json()).packages?.[pkg] ?? []
-            if (versions.some((v) => String(v.version).replace(/^v/, '') === want)) return attempt
+        // A request that fails is one attempt that found nothing. The last failure is named if the minutes run out.
+        try {
+            const response = await fetch(`${PACKAGIST}/p2/${pkg}.json`, { headers: { 'user-agent': 'uams-ci-workflows-release-bump' } })
+            failure = response.ok ? '' : ` The last request answered ${response.status}.`
+            if (response.ok) {
+                const versions = (await response.json()).packages?.[pkg] ?? []
+                if (versions.some((v) => String(v.version).replace(/^v/, '') === want)) return attempt
+            }
+        } catch (error) {
+            failure = ` The last request failed: ${error.message}.`
         }
         if (attempt < deadline) await sleep(interval)
     }
-    throw new Error(`Packagist does not list ${pkg} ${want} after ${minutes} minutes. Check that the package's webhook or auto-update ran, then re-run the workflow.`)
+    throw new Error(`Packagist does not list ${pkg} ${want} after ${minutes} minutes. Check that the package's webhook or auto-update ran, then re-run the workflow.${failure}`)
 }
 
 // ---------------------------------------------------------------- the project board
@@ -376,7 +384,7 @@ const WOULD_OPEN = 'would file an issue and open a pull request'
 const split = (text) => String(text ?? '').split(/[\s,]+/).filter(Boolean)
 
 /**
- * `plan`: what every consumer needs. Returns `{ rows, matrix }`. With `dryRun` nothing is written and the matrix is empty;
+ * `plan`: what every consumer needs. Returns `{ rows, matrix, refused }`; `refused` names each repository whose issue GitHub refused. With `dryRun` nothing is written and the matrix is empty;
  * otherwise the issue-only consumers get their issue here and each other consumer goes to the matrix.
  */
 export async function plan(o, deps) {
@@ -388,6 +396,7 @@ export async function plan(o, deps) {
     const api = client(o.env, deps)
     const issueOnly = new Set(split(o.issueOnly).map((s) => s.toLowerCase()))
     const include = []
+    const refused = []
     for (const repo of await organizationRepositories(api, o.org)) {
         if (repo.full_name.toLowerCase() === o.self.toLowerCase()) continue
         const composer = await readComposer(api, repo)
@@ -400,8 +409,15 @@ export async function plan(o, deps) {
             continue
         }
         const found = await existing(api, repo.full_name, o.pkg, o.tag)
-        if (found.branch || found.pullRequest) {
-            rows.push({ ...row, action: 'skipped: the branch or an open pull request already exists' })
+        if (found.pullRequest) {
+            rows.push({ ...row, action: `skipped: pull request #${found.pullRequest.number} is already open` })
+            continue
+        }
+        // A run that pushed the branch and then failed leaves this behind, and so does a closed pull request.
+        if (found.branch) {
+            const branch = branchName(o.pkg, o.tag)
+            rows.push({ ...row, action: `skipped: the branch \`${branch}\` exists with no open pull request` })
+            deps.warn(`${repo.full_name} was not moved: the branch ${branch} exists with no open pull request. Open one from it, or delete the branch and re-run the workflow.`)
             continue
         }
         const forced = issueOnly.has(repo.full_name.toLowerCase()) || issueOnly.has(repo.name.toLowerCase())
@@ -418,7 +434,17 @@ export async function plan(o, deps) {
             row.action = o.dryRun ? `would file an issue only: ${reason}` : 'filed an issue only'
             if (!o.dryRun) {
                 const body = issueBody({ ...o, ...row, section: need.section, crossing: verdict.crossing ?? null, reason })
-                const issue = await fileIssue(api, o, repo.full_name, body)
+                let issue
+                try {
+                    issue = await fileIssue(api, o, repo.full_name, body)
+                } catch (error) {
+                    // One repository the App cannot write to does not hold back the others. The workflow's last job fails for it.
+                    if (!(error instanceof HttpError)) throw error
+                    refused.push(repo.full_name)
+                    rows.push({ ...row, action: `failed: GitHub refused the issue (${error.status})` })
+                    deps.warn(error.message.replace(/\s+/g, ' '))
+                    continue
+                }
                 row.action += ` (#${issue.number})`
                 await placeOnBoard(api, o.org, o.project, issue.node_id, 'Todo', deps.warn)
             }
@@ -436,7 +462,7 @@ export async function plan(o, deps) {
             crossing: verdict.crossing ?? '',
         })
     }
-    return { rows, matrix: { include: o.dryRun ? [] : include } }
+    return { rows, matrix: { include: o.dryRun ? [] : include }, refused }
 }
 
 const run = (deps, cmd, args, cwd) => deps.exec(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
@@ -456,7 +482,12 @@ export async function apply(o, deps) {
     const releaseUrl = o.releaseUrl
 
     const found = await existing(api, consumer.repository, o.pkg, o.tag)
-    if (found.branch || found.pullRequest) return { outcome: 'skipped', reason: 'the branch or an open pull request already exists' }
+    if (found.pullRequest) return { outcome: 'skipped', reason: `pull request #${found.pullRequest.number} is already open` }
+    if (found.branch) {
+        const branch = branchName(o.pkg, o.tag)
+        deps.warn(`${consumer.repository} was not moved: the branch ${branch} exists with no open pull request. Open one from it, or delete the branch and re-run the workflow.`)
+        return { outcome: 'skipped', reason: `the branch \`${branch}\` exists with no open pull request` }
+    }
 
     const issueOnly = async (reason) => {
         const number = found.issue?.number ?? (await (async () => {
@@ -557,6 +588,7 @@ export async function main(mode, env, deps) {
     if (mode === 'plan') {
         const result = await plan(o, deps)
         output('matrix', JSON.stringify(result.matrix))
+        output('refused', (result.refused ?? []).join(' '))
         summary(`## Moving consumers of \`${o.pkg}\` to ${o.tag}${o.dryRun ? ' (dry run)' : ''}\n`)
         summary(result.skipped ? `${result.skipped}.` : table(result.rows))
         const note = o.dryRun ? dryRunNote(result.rows) : ''
