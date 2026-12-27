@@ -641,19 +641,27 @@ jobs:
             node "$script"
           fi
 
-      # The four jobs these checks were had ids a caller could name in a leg input. Such a name would now add no leg and say nothing.
-      - name: No leg input names a job this one replaced
+      # Each job looks for its own id between spaces in the leg inputs, so a name no job has, or one with a comma or a line
+      # break beside it, would add no leg and say nothing (UAMS-Web/uams-ci-workflows#280). `JOBS` holds the id of every
+      # job that reads the inputs. The four jobs the checks above were have a message of their own.
+      - name: Every name in a leg input is a job
         if: ${{ !cancelled() }}
         shell: bash
         env:
           LEGS: ${{ inputs.all-platform-jobs }} ${{ inputs.windows-jobs }}
+          JOBS: composer-validate tracked-files pint rector phpstan mutation-smoke pest encoding-guard vitest vite-build browser-tests compatibility-highest js-mutation floor-lint download-archive phpcs guard dev-lint changed-tests spell parallel-safety integration integration-floor mutate-ignore mutate-ignore-breadth
         run: |
           failed=0
-          for id in synced-files no-emoji no-em-dashes aggregate-needs; do
-            if [[ " ${LEGS,,} " == *" $id "* ]]; then
-              echo "::error::all-platform-jobs or windows-jobs names $id, which is now a step of the tracked-files job. Name tracked-files instead."
-              failed=1
-            fi
+          IFS=' ' read -r -d '' -a names < <(printf '%s' "${LEGS,,}") || true
+          for id in "${names[@]}"; do
+            case " $JOBS " in *" $id "*) continue ;; esac
+            case "$id" in
+              synced-files|no-emoji|no-em-dashes|aggregate-needs)
+                echo "::error::all-platform-jobs or windows-jobs names $id, which is now a step of the tracked-files job. Name tracked-files instead." ;;
+              *)
+                echo "::error::all-platform-jobs or windows-jobs names $(printf '%q' "$id"), which is no job that reads them, so it adds no runner. Separate job ids with single spaces." ;;
+            esac
+            failed=1
           done
           exit "$failed"
 
@@ -979,7 +987,7 @@ jobs:
           COMMAND: ${{ inputs.pest-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::pest-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
       # With `pest-report` set, the custom command has to have written that report: a missing or empty file
       # fails the job here, so the checks below never read nothing and pass. The report is copied to
@@ -1082,7 +1090,7 @@ jobs:
           COMMAND: ${{ inputs.encoding-guard-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::encoding-guard is on but encoding-guard-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   vitest:
     name: JS unit tests (${{ matrix.os }})
@@ -1120,7 +1128,7 @@ jobs:
           COMMAND: ${{ inputs.vitest-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::vitest is on but vitest-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   vite-build:
     name: Vite build (${{ matrix.os }})
@@ -1199,7 +1207,7 @@ jobs:
           COMMAND: ${{ inputs.vite-build-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::vite-build is on but vite-build-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   browser-tests:
     name: Browser tests (${{ matrix.os }})
@@ -1296,7 +1304,7 @@ jobs:
           COMMAND: ${{ inputs.browser-tests-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::browser-tests is on but browser-tests-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   compatibility-highest:
     name: Compatibility highest statamic/cms (${{ matrix.os }})
@@ -1514,7 +1522,7 @@ jobs:
           COMMAND: ${{ inputs.mutation-smoke-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::mutation-smoke is on but mutation-smoke-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   floor-lint:
     name: Floor lint (PHP ${{ inputs.floor-lint-php }}) (${{ matrix.os }})
@@ -1543,7 +1551,7 @@ jobs:
           COMMAND: ${{ inputs.floor-lint-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::floor-lint is on but floor-lint-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   download-archive:
     name: Download archive (${{ matrix.os }})
@@ -1571,7 +1579,7 @@ jobs:
           COMMAND: ${{ inputs.download-archive-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::download-archive is on but download-archive-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   phpcs:
     name: phpcs (WordPress security sniffs) (${{ matrix.os }})
@@ -1634,7 +1642,7 @@ jobs:
           COMMAND: ${{ inputs.phpcs-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::phpcs is on but phpcs-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   guard:
     name: Guard against tracked secrets or personal data (${{ matrix.os }})
@@ -1893,7 +1901,7 @@ jobs:
           if [ -z "$COMMAND" ]; then echo "::error::spell is on but spell-command is empty"; exit 1; fi
           if [[ "$EVENT" != pull_request* ]]; then
             echo "$EVENT run: running the whole-tree command: $COMMAND"
-            bash -c "$COMMAND"
+            bash -eo pipefail -c "$COMMAND"
             exit 0
           fi
           if ! git rev-parse --verify --quiet "origin/$BASE_REF" > /dev/null; then
