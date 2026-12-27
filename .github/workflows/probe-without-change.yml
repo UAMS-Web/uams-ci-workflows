@@ -28,7 +28,7 @@ jobs:
             git diff --stat HEAD
             if node --test "$test" > without.log 2>&1; then echo "without the change: PASSES"; bad=1; else echo "without the change: fails"; fi
             grep -E '^. (tests|pass|fail) ' without.log
-            sed -n '/failing tests/,$p' without.log | grep -vE '^ +at ' | head -120
+            grep -A14 -E '^ *not ok ' without.log | grep -vE '^ +at |duration_ms|^ +stack' | head -90
           }
           probe 281 1327f4c2f7682ed6f50acb872abef388c424706e scripts/release-bump.test.mjs .github/actions/release-bump/release-bump.mjs
           probe 282 fd05bc130a54d2745aa817220a726da68e839acb scripts/js-mutate.test.mjs .github/actions/js-mutate/js-mutate.mjs
