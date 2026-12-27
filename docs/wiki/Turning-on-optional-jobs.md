@@ -71,9 +71,9 @@ Several jobs are off until the caller passes `true` for the input of the same na
 
 1. **Install StrykerJS in the caller.** Add `@stryker-mutator/core` and `@stryker-mutator/vitest-runner` as dev dependencies, and keep a `stryker.config.json` (or `.js`, `.mjs`, `.cjs`) in the repository root that sets `testRunner` to `vitest`. The job fails with the names it looked for when no configuration is there.
 2. **Name the source.** `js-mutation-paths` lists the directories that hold first-party JavaScript. Test files, `node_modules` and vendored copies under them are skipped.
-3. **Read the result.** A pull request or a push mutates only the changed files, and a pull request that changes none passes having mutated nothing. A scheduled or dispatched run mutates every tracked file under the paths, and fails when there is none. The job summary lists the mutant counts, the score and each unexplained survivor with its file and line.
+3. **Read the result.** A pull request or a push mutates only the changed files, and a pull request that changes none passes having mutated nothing. A scheduled or dispatched run mutates every tracked file under the paths. Every run fails when a path in `js-mutation-paths` matches no tracked JavaScript source file, and names the path. The job summary lists the mutant counts, the score and each unexplained survivor with its file and line.
 
-The job fails on a mutant that survived, on one no test reached, on an annotation without a reason, and on a line whose annotation ignores more than five mutants. Kill a survivor with a test, remove the code, or annotate the line above it:
+The job fails on a mutant that survived, on one no test reached, on an annotation without a reason, and on a line whose annotation ignores more than five mutants. It also fails when every mutant ended in a runtime or compile error, since no test was measured then. Kill a survivor with a test, remove the code, or annotate the line above it:
 
 ```js
 // Stryker disable next-line StringLiteral: the prefix is display text that no behavior reads
