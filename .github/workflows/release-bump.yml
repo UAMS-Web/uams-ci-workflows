@@ -99,6 +99,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      refused: ${{ steps.plan.outputs.refused }}
       package: ${{ steps.names.outputs.package }}
       tag: ${{ steps.names.outputs.tag }}
     steps:
@@ -189,3 +190,19 @@ jobs:
           pull-request-assignee: ${{ inputs.pull-request-assignee }}
           consumer: ${{ toJSON(matrix) }}
           consumer-directory: ${{ github.workspace }}/consumer
+
+  # A refused issue does not stop the moves above, so it fails here, after them.
+  refused:
+    name: Issues GitHub refused
+    needs: [plan, bump]
+    if: ${{ !cancelled() && needs.plan.outputs.refused != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Name each repository
+        shell: bash
+        env:
+          REFUSED: ${{ needs.plan.outputs.refused }}
+        run: |
+          echo "::error::GitHub refused the issue in: $REFUSED. Check that the App is installed there and may write issues, then re-run the workflow."
+          exit 1
