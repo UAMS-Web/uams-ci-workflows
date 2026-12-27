@@ -165,6 +165,18 @@ describe('the Spell check step', () => {
         assert.deepEqual(runSpell(dir).calls[0].slice(3), ['new.md'])
     })
 
+    it('fails when git cannot compare the branch with the base, and never reads that as no changed file', () => {
+        // A branch with no history in common with the base: `origin/main` is there, but the comparison fails (#272).
+        const dir = pullRequest({ 'a.md': 'x\n' })
+        git(dir, 'checkout', '-q', '--orphan', 'unrelated')
+        git(dir, 'commit', '-q', '-m', 'unrelated')
+        const r = runSpell(dir)
+        assert.equal(r.status, 1, r.stdout + r.stderr)
+        assert.match(r.stdout, /^::error::git could not compare origin\/main with HEAD/m)
+        assert.doesNotMatch(r.stdout, /nothing to spell check/)
+        assert.equal(r.calls.length, 0)
+    })
+
     it('fails when cspell reports an issue, and passes the same change when it does not', () => {
         const change = { 'a.md': 'zzqx\n' }
         const bad = runSpell(pullRequest(change), { mode: 'issues' })
