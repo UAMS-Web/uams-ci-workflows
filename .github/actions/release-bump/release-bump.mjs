@@ -384,7 +384,7 @@ const WOULD_OPEN = 'would file an issue and open a pull request'
 const split = (text) => String(text ?? '').split(/[\s,]+/).filter(Boolean)
 
 /**
- * `plan`: what every consumer needs. Returns `{ rows, matrix }`. With `dryRun` nothing is written and the matrix is empty;
+ * `plan`: what every consumer needs. Returns `{ rows, matrix, refused }`; `refused` names each repository whose issue GitHub refused. With `dryRun` nothing is written and the matrix is empty;
  * otherwise the issue-only consumers get their issue here and each other consumer goes to the matrix.
  */
 export async function plan(o, deps) {
@@ -396,6 +396,7 @@ export async function plan(o, deps) {
     const api = client(o.env, deps)
     const issueOnly = new Set(split(o.issueOnly).map((s) => s.toLowerCase()))
     const include = []
+    const refused = []
     for (const repo of await organizationRepositories(api, o.org)) {
         if (repo.full_name.toLowerCase() === o.self.toLowerCase()) continue
         const composer = await readComposer(api, repo)
@@ -433,7 +434,17 @@ export async function plan(o, deps) {
             row.action = o.dryRun ? `would file an issue only: ${reason}` : 'filed an issue only'
             if (!o.dryRun) {
                 const body = issueBody({ ...o, ...row, section: need.section, crossing: verdict.crossing ?? null, reason })
-                const issue = await fileIssue(api, o, repo.full_name, body)
+                let issue
+                try {
+                    issue = await fileIssue(api, o, repo.full_name, body)
+                } catch (error) {
+                    // One repository the App cannot write to does not hold back the others. The workflow's last job fails for it.
+                    if (!(error instanceof HttpError)) throw error
+                    refused.push(repo.full_name)
+                    rows.push({ ...row, action: `failed: GitHub refused the issue (${error.status})` })
+                    deps.warn(error.message.replace(/\s+/g, ' '))
+                    continue
+                }
                 row.action += ` (#${issue.number})`
                 await placeOnBoard(api, o.org, o.project, issue.node_id, 'Todo', deps.warn)
             }
@@ -451,7 +462,7 @@ export async function plan(o, deps) {
             crossing: verdict.crossing ?? '',
         })
     }
-    return { rows, matrix: { include: o.dryRun ? [] : include } }
+    return { rows, matrix: { include: o.dryRun ? [] : include }, refused }
 }
 
 const run = (deps, cmd, args, cwd) => deps.exec(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
@@ -577,6 +588,7 @@ export async function main(mode, env, deps) {
     if (mode === 'plan') {
         const result = await plan(o, deps)
         output('matrix', JSON.stringify(result.matrix))
+        output('refused', (result.refused ?? []).join(' '))
         summary(`## Moving consumers of \`${o.pkg}\` to ${o.tag}${o.dryRun ? ' (dry run)' : ''}\n`)
         summary(result.skipped ? `${result.skipped}.` : table(result.rows))
         const note = o.dryRun ? dryRunNote(result.rows) : ''

@@ -316,7 +316,14 @@ test('a write answered with 404 fails, and never reports an issue or a pull requ
             ? Promise.resolve({ ok: false, status: 404, text: async () => '{"message":"Not Found"}' })
             : api.fetch(url, init)
     const planned = stand({ repos: fleet() })
-    await assert.rejects(plan(options({ issueOnly: 'uams-statamic' }), { ...planned, fetch: missing(planned, 'POST') }), /POST \/repos\/UAMS-Web\/uams-statamic\/issues answered 404/)
+    const refusal = await plan(options({ issueOnly: 'uams-statamic' }), { ...planned, fetch: missing(planned, 'POST') })
+    assert.deepEqual(refusal.refused, ['UAMS-Web/uams-statamic'])
+    assert.equal(refusal.rows.find((r) => r.repository === 'UAMS-Web/uams-statamic').action, 'failed: GitHub refused the issue (404)')
+    assert.match(planned.warnings.join('\n'), /POST \/repos\/UAMS-Web\/uams-statamic\/issues answered 404/)
+    // The other consumers still go to the matrix, and the last job of the workflow is what fails.
+    assert.deepEqual(refusal.matrix.include.map((e) => e.repository), ['UAMS-Web/aether-seo', 'UAMS-Web/aether-lms'])
+    assert.match(workflow, /\n  refused:\n(?:    .*\n)*?    needs: \[plan, bump\]\n    if: \$\{\{ !cancelled\(\) && needs\.plan\.outputs\.refused != '' \}\}\n/)
+    assert.deepEqual((await plan(options({ issueOnly: 'uams-statamic' }), stand({ repos: fleet() }))).refused, [])
 
     const after = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.0.0'])
     const dir = consumerDir({ lock: LOCK_BEFORE, composer: COMPOSER })
