@@ -21,7 +21,8 @@ if [[ "$version" =~ ^([0-9]+\.[0-9]+)\.0(-.*)?$ ]]; then version="${BASH_REMATCH
 target="$RUNNER_TEMP/wordpress"
 rm -rf "$target"
 mkdir -p "$target"
-curl -fsSL --retry 3 -o "$RUNNER_TEMP/wordpress.tar.gz" "https://wordpress.org/wordpress-$version.tar.gz"
+# `--retry` alone gives up on a refused connection and on one that breaks off during the transfer.
+curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/wordpress.tar.gz" "https://wordpress.org/wordpress-$version.tar.gz"
 tar -xzf "$RUNNER_TEMP/wordpress.tar.gz" --strip-components=1 -C "$target"
 [ -f "$target/wp-settings.php" ] || fail "The WordPress $version download holds no wp-settings.php"
 echo "WP_TESTS_ABSPATH=$target" >> "$GITHUB_ENV"
