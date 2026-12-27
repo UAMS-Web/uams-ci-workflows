@@ -47,7 +47,7 @@ Your requirements could not be resolved to an installable set of packages.
 mutation-smoke is on but mutation-smoke-command is empty
 ```
 
-The same line is printed for `encoding-guard`, `floor-lint`, `download-archive` and `phpcs`, and `pest-command is empty` for `pest`. After v0.39.6 it is printed for `vitest`, `vite-build`, `browser-tests` and `spell` too; up to v0.39.6 those four pass having run nothing.
+The same line is printed for `encoding-guard`, `floor-lint`, `download-archive` and `phpcs`, and `pest-command is empty` for `pest`. From v0.39.7 it is printed for `vitest`, `vite-build`, `browser-tests` and `spell` too; up to v0.39.6 those four pass having run nothing.
 
 **Cause:** the job was switched on with `true`, and its command input is empty.
 
