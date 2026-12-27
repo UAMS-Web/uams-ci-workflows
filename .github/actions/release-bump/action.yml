@@ -51,6 +51,9 @@ outputs:
   matrix:
     description: The consumers `apply` moves, as a JSON matrix. Written by `plan`. A composite action passes a step output to its caller only when it is declared here.
     value: ${{ steps.run.outputs.matrix }}
+  refused:
+    description: The repositories whose issue GitHub refused, separated by spaces. Written by `plan`, and empty when there is none.
+    value: ${{ steps.run.outputs.refused }}
 
 runs:
   using: composite

@@ -296,12 +296,62 @@ test('a second run changes nothing: an existing branch, pull request or open iss
     assert.deepEqual(result.rows.map((r) => r.action.split(':')[0]), ['skipped', 'skipped', 'skipped', 'skipped'])
 })
 
+test('a branch with no open pull request is skipped with a warning that names it, and an open pull request without one', async () => {
+    const fl = fleet()
+    fl['UAMS-Web/aether-seo'].branch = true
+    fl['UAMS-Web/aether-lms'].branch = true
+    fl['UAMS-Web/aether-lms'].pulls = [{ number: 3 }]
+    const api = stand({ repos: fl })
+    const { rows } = await plan(options({ dryRun: true }), api)
+    const action = (name) => rows.find((r) => r.repository === `UAMS-Web/${name}`).action
+    assert.equal(action('aether-seo'), 'skipped: the branch `bump/uams-web/aether-people-0.4.2` exists with no open pull request')
+    assert.equal(action('aether-lms'), 'skipped: pull request #3 is already open')
+    assert.equal(api.warnings.length, 1)
+    assert.match(api.warnings[0], /^UAMS-Web\/aether-seo was not moved: the branch bump\/uams-web\/aether-people-0\.4\.2 exists/)
+})
+
+test('a write answered with 404 fails, and never reports an issue or a pull request that does not exist', async () => {
+    const missing = (api, method) => (url, init) =>
+        init?.method === method && !url.endsWith('/graphql')
+            ? Promise.resolve({ ok: false, status: 404, text: async () => '{"message":"Not Found"}' })
+            : api.fetch(url, init)
+    const planned = stand({ repos: fleet() })
+    const refusal = await plan(options({ issueOnly: 'uams-statamic' }), { ...planned, fetch: missing(planned, 'POST') })
+    assert.deepEqual(refusal.refused, ['UAMS-Web/uams-statamic'])
+    assert.equal(refusal.rows.find((r) => r.repository === 'UAMS-Web/uams-statamic').action, 'failed: GitHub refused the issue (404)')
+    assert.match(planned.warnings.join('\n'), /POST \/repos\/UAMS-Web\/uams-statamic\/issues answered 404/)
+    // The other consumers still go to the matrix, and the last job of the workflow is what fails.
+    assert.deepEqual(refusal.matrix.include.map((e) => e.repository), ['UAMS-Web/aether-seo', 'UAMS-Web/aether-lms'])
+    assert.match(workflow, /\n  refused:\n(?:    .*\n)*?    needs: \[plan, bump\]\n    if: \$\{\{ !cancelled\(\) && needs\.plan\.outputs\.refused != '' \}\}\n/)
+    assert.deepEqual((await plan(options({ issueOnly: 'uams-statamic' }), stand({ repos: fleet() }))).refused, [])
+
+    const after = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.0.0'])
+    const dir = consumerDir({ lock: LOCK_BEFORE, composer: COMPOSER })
+    const api = stand({ repos: { 'UAMS-Web/aether-seo': repo('aether-seo', {}, { issues: [{ number: 41, title: issueTitle(PKG, 'v0.4.2') }] }) } })
+    const t = tools(dir, { lockAfter: after })
+    await assert.rejects(apply({ ...options(), consumer: ENTRY, dir, assignee: '', gitName: 'b', gitEmail: 'b@e.test' }, { ...api, fetch: missing(api, 'POST'), exec: t.exec }), /POST \/repos\/UAMS-Web\/aether-seo\/pulls answered 404/)
+})
+
 test('Packagist is polled until it lists the release, and the failure says what to check', async () => {
     const api = stand({ repos: {}, packagistMisses: 2 })
     assert.equal(await waitForPackagist(PKG, 'v0.4.2', { fetch: api.fetch, sleep: api.sleep, minutes: 5 }), 3)
     assert.deepEqual(api.sleeps, [30_000, 30_000])
     const never = stand({ repos: {}, packagistMisses: 99 })
     await assert.rejects(waitForPackagist(PKG, 'v0.4.2', { fetch: never.fetch, sleep: never.sleep, minutes: 2 }), /does not list uams-web\/aether-people 0\.4\.2 after 2 minutes/)
+})
+
+test('a Packagist request that fails is one attempt, and the last failure is named when the minutes run out', async () => {
+    const api = stand({ repos: {} })
+    let calls = 0
+    const once = async (url, init) => {
+        if (++calls === 1) throw new TypeError('fetch failed')
+        return api.fetch(url, init)
+    }
+    assert.equal(await waitForPackagist(PKG, 'v0.4.2', { fetch: once, sleep: api.sleep, minutes: 5 }), 2)
+    const down = async () => { throw new TypeError('fetch failed') }
+    await assert.rejects(waitForPackagist(PKG, 'v0.4.2', { fetch: down, sleep: api.sleep, minutes: 1 }), /does not list .* The last request failed: fetch failed\.$/)
+    const busy = async () => ({ ok: false, status: 503 })
+    await assert.rejects(waitForPackagist(PKG, 'v0.4.2', { fetch: busy, sleep: api.sleep, minutes: 1 }), /The last request answered 503\.$/)
 })
 
 // ---------------------------------------------------------------- apply
@@ -398,9 +448,13 @@ test('an update that leaves the package below the release is an issue', async ()
 test('a branch or open pull request that appeared since the plan is left alone', async () => {
     const seo = repo('aether-seo', {}, { branch: true })
     const { result, api, t } = await runApply({ lockAfter: LOCK_BEFORE, repos: { 'UAMS-Web/aether-seo': seo } })
-    assert.deepEqual(result, { outcome: 'skipped', reason: 'the branch or an open pull request already exists' })
+    assert.deepEqual(result, { outcome: 'skipped', reason: 'the branch `bump/uams-web/aether-people-0.4.2` exists with no open pull request' })
+    assert.equal(api.warnings.length, 1)
     assert.deepEqual(api.log, [])
     assert.deepEqual(t.calls, [])
+    const open = await runApply({ lockAfter: LOCK_BEFORE, repos: { 'UAMS-Web/aether-seo': repo('aether-seo', {}, { branch: true, pulls: [{ number: 3 }] }) } })
+    assert.deepEqual(open.result, { outcome: 'skipped', reason: 'pull request #3 is already open' })
+    assert.deepEqual(open.api.warnings, [])
 })
 
 test('an issue that already exists is reused, not filed twice', async () => {
