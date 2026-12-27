@@ -195,7 +195,8 @@ name: CI chain
 # chain's `mutate` job gates, and it keeps other jobs beside the call whatever the chain does. A second such caller
 # is a reason to look again.
 #
-# The final `result` job `needs:` every job, runs `if: always()`, and fails unless each needed job succeeded.
+# The final `result` job `needs:` every job, runs unless the whole run is canceled (`if: ${{ !cancelled() }}`), and fails
+# unless each needed job succeeded.
 # A needed job reports `skipped` only when its input switched it off, and that is the one skip it accepts.
 
 on:
@@ -2123,7 +2124,9 @@ jobs:
   result:
     name: Chain result
     needs: [composer-validate, tracked-files, pint, rector, phpstan, mutation, pest, encoding-guard, vitest, vite-build, mutation-smoke, floor-lint, download-archive, phpcs, guard, dev-lint, changed-tests, integration, integration-floor, browser-tests, compatibility-highest, js-mutation, spell, parallel-safety]
-    if: always()
+    # Not `always()`: a run that a newer push replaced would stay open until this job had a runner (UAMS-Web/uams-ci-workflows#287).
+    # The caller's `CI` job keeps `always()`, since it is the check a ruleset requires.
+    if: ${{ !cancelled() }}
     # Legs: Linux only. It reads job results with jq.
     runs-on: ubuntu-latest
     timeout-minutes: 5
