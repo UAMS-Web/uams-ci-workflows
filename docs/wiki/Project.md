@@ -4,7 +4,7 @@
 
 ## Releases
 
-Each release is a tag on `main`, listed on the [releases page](https://github.com/UAMS-Web/uams-ci-workflows/releases). A caller pins a tag, so a release reaches a repository only when its pin moves. Releases are minor versions for new inputs or jobs and patch versions for fixes, while the version line is below 1.0. These pages say which release they were written against at the top of each page and in the footer.
+Each release is a tag on `main`, listed on the [releases page](https://github.com/UAMS-Web/uams-ci-workflows/releases). A caller pins a tag, so a release reaches a repository only when its pin moves. Releases are minor versions for new inputs or jobs and patch versions for fixes, while the version line is below 1.0. These pages say which release they were written against in the footer, which is the only place that names it.
 
 ## Decisions
 

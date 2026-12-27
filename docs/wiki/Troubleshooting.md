@@ -69,7 +69,7 @@ The same line is printed for `encoding-guard`, `floor-lint`, `download-archive` 
 PCOV is not loaded after setup-php coverage: pcov
 ```
 
-**Cause:** the `mutate` or `mutation-smoke` job could not load PCOV on the installed PHP. On a pin of `v0.23.1` or earlier the same message can also appear with PCOV loaded: the line just above it reads `tr: write error: Broken pipe`, and setup-php's own output in the job reads `PCOV ... enabled as coverage driver` (#110).
+**Cause:** the `mutate`, `mutate-coverage` or `mutation-smoke` job could not load PCOV on the installed PHP. On a pin of `v0.23.1` or earlier the same message can also appear with PCOV loaded: the line just above it reads `tr: write error: Broken pipe`, and setup-php's own output in the job reads `PCOV ... enabled as coverage driver` (#110).
 
 **Fix:** where the line above it reads `tr: write error: Broken pipe`, move the pin to `v0.23.2` or later. Otherwise check that the caller's setup action installs the same PHP minor the job read from the pin, and does not remove extensions after it. See [Jobs](Jobs.md#pcov).
 
@@ -166,7 +166,7 @@ HEAD is not a merge commit, so the pull request's changes cannot be read.
 Tracked secret or personal-data file(s) detected:
 ```
 
-**Cause:** a tracked path matches a built-in pattern (`wp-config.php`, `.sql`, `.csv`, `.tsv`, `.xlsx`, `.env`, `.pem`, `.key`) or one in `guard-patterns`, in any letter case, so `export.CSV` is reported like `export.csv`. A pin of `v0.29.1` or earlier matches case-sensitively. A file named exactly `.env.example` is not reported. On a pin of `v0.23.2` or earlier it is reported; move the pin to `v0.23.3` or later.
+**Cause:** a tracked path matches a built-in pattern (`wp-config.php`, `.sql` and `.sql.gz`, `.csv`, `.tsv`, `.xls` and `.xlsx`, `.env` and `.env.<anything>`, `.pem`, `.key`) or one in `guard-patterns`, in any letter case, so `export.CSV` is reported like `export.csv`. A pin of `v0.29.1` or earlier matches case-sensitively. A file named exactly `.env.example` is not reported. On a pin of `v0.23.2` or earlier it is reported; move the pin to `v0.23.3` or later.
 
 **Fix:** remove the file from the repository, and treat anything it held as exposed. A file that is genuinely safe to track needs a different name or path, or an exact entry in `guard-exclude`; the built-in patterns cannot be switched off.
 

@@ -1,7 +1,7 @@
 # uams-ci-workflows
 Shared reusable GitHub Actions workflows for UAMS-Web repositories
 
-- `.github/workflows/ci.yml`: the CI chain (Composer validate, synced files, no-emoji, Pint, Rector, PHPStan, mutation testing, Pest and optional jobs) a repository calls instead of keeping its own copy.
+- `.github/workflows/ci.yml`: the CI chain (Composer validate, synced files, no-emoji, no-em-dashes, Pint, Rector, PHPStan, mutation testing, Pest and optional jobs) a repository calls instead of keeping its own copy.
 - `.github/workflows/runner-legs.yml`: checks that a caller's run reached the runners each job is classified for.
 - `.github/actions/wordpress-integration`: the composite action that stands up a database, WordPress and an Integration suite's Composer setup, which the CI chain's `mutate`, `integration` and `integration-floor` jobs use on request.
 - `.github/workflows/pr-body-checks.yml`: the `Attribution footer` and `Closing keywords` checks on a pull-request body.

@@ -13,8 +13,8 @@ jobs:
 | Input | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `linux-only` | boolean | `true` | Run every job on `ubuntu-latest` only, except the jobs named in `all-platform-jobs` or `windows-jobs`. Pass `false` to run each job on the runners its classification names. |
-| `all-platform-jobs` | string | empty | Job ids run on all three runners whatever `linux-only` says. Naming `mutate` changes nothing. |
-| `windows-jobs` | string | empty | Job ids run on `ubuntu-latest` and `windows-latest` only, with no `macos-latest` leg, whatever `linux-only` says. A job also named in `all-platform-jobs` keeps all three. `mutate` is not affected. |
+| `all-platform-jobs` | string | empty | Job ids run on all three runners whatever `linux-only` says. Naming `mutate`, `mutate-plan`, `mutate-coverage` or `result` changes nothing, and naming `browser-tests`, `compatibility-highest`, `integration` or `integration-floor` fails that job, which runs on Linux only. |
+| `windows-jobs` | string | empty | Job ids run on `ubuntu-latest` and `windows-latest` only, with no `macos-latest` leg, whatever `linux-only` says. A job also named in `all-platform-jobs` keeps all three. The jobs `all-platform-jobs` cannot move are not affected, and the ones it makes fail do so here too. |
 
 See [Choosing runners for each job](Choosing-runners-for-each-job.md).
 
@@ -37,7 +37,7 @@ See [Choosing runners for each job](Choosing-runners-for-each-job.md).
 
 | Input | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `extensions` | string | empty | PHP extensions to install, comma-separated as `shivammathur/setup-php` names them, such as `gd, zip`. Every job that runs the caller's setup action first installs them with `setup-php`, on every runner the job uses, and fails when one cannot be installed. `setup-php` reads no extension from `composer.json`, so a package that needs `ext-gd` or `ext-zip` on a Windows leg is named here. Empty adds no step. The `mutate` job is not covered. Added after v0.33.0. |
+| `extensions` | string | empty | PHP extensions to install, comma-separated as `shivammathur/setup-php` names them, such as `gd, zip`. Every job of `ci.yml` that runs the caller's setup action first installs them with `setup-php`, on every runner the job uses, and fails when one cannot be installed; `parallel-safety` installs them too. `setup-php` reads no extension from `composer.json`, so a package that needs `ext-gd` or `ext-zip` on a Windows leg is named here. Empty adds no step. The mutation jobs (`mutate`, `mutate-coverage`, `mutate-ignore` and `mutate-ignore-breadth`) and `integration-floor` are not covered. Added after v0.33.0. |
 
 The caller's setup action then runs `setup-php` again on the same PHP minor, which only adds to what is loaded, so the caller's own copy of the action needs no change. See [Troubleshooting](Troubleshooting.md#composer-install-says-a-package-requires-an-extension-that-is-missing).
 
@@ -108,7 +108,7 @@ See [Running the full mutation pass](Running-the-full-mutation-pass.md).
 | `phpcs` | boolean | `false` | Run the `phpcs` job. |
 | `phpcs-command` | string | `composer test:phpcs` | The command it runs after a locked Composer install: the WordPress security sniffs. |
 | `guard` | boolean | `false` | Run the `guard` job, which fails when a tracked path looks like a secret or personal data. |
-| `guard-patterns` | string | empty | Extra extended regular expressions, separated by spaces or newlines, matched against each tracked path without regard to letter case, like the built-in ones. They add to the built-in patterns (`wp-config.php`, `.sql`, `.csv`, `.tsv`, `.xlsx`, `.env`, `.pem`, `.key`) and never replace them. A tracked `.env.example` is the one name the built-in `.env` pattern lets through. |
+| `guard-patterns` | string | empty | Extra extended regular expressions, separated by spaces or newlines, matched against each tracked path without regard to letter case, like the built-in ones. They add to the built-in patterns (`wp-config.php`, `.sql` and `.sql.gz`, `.csv`, `.tsv`, `.xls` and `.xlsx`, `.env` and `.env.<anything>`, `.pem`, `.key`) and never replace them. A tracked `.env.example` is the one name the built-in `.env` pattern lets through. |
 | `guard-exclude` | string | empty | Tracked paths the `guard` job skips, each an exact path relative to the repository root (no leading `./`, no pattern), separated by spaces or newlines, with no spaces inside a path. Only the named file is skipped, so a file added beside it still fails, and the log names each path skipped. A named path that is not tracked fails the job, so an exemption cannot outlive its file. |
 | `dev-lint` | boolean | `false` | Run the `dev-lint` job, which runs `php -l` on every PHP file under the development PHP. |
 | `dev-lint-exclude` | string | empty | Paths `dev-lint` skips, relative to the repository root, with no spaces inside a path. `vendor` and `node_modules` are always skipped. |
