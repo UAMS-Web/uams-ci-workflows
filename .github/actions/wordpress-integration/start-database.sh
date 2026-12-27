@@ -27,6 +27,12 @@ else
   args+=(-e MYSQL_ALLOW_EMPTY_PASSWORD=yes)
 fi
 
-# A second use of the action in one job starts from an empty database.
-docker rm -f wordpress-integration-db > /dev/null 2>&1 || true
-docker run -d --name wordpress-integration-db -p "127.0.0.1:$DB_PORT:3306" "${args[@]}" "$DB_IMAGE" || fail "The database container did not start from the image '$DB_IMAGE'"
+# Starting the container pulls its image, and one pull can fail on a rate limit or a lost connection. The container is
+# removed first, so a second use of the action in one job, and a second try, start from an empty database.
+for try in 1 2 3; do
+  docker rm -f wordpress-integration-db > /dev/null 2>&1 || true
+  if docker run -d --name wordpress-integration-db -p "127.0.0.1:$DB_PORT:3306" "${args[@]}" "$DB_IMAGE"; then exit 0; fi
+  echo "Try $try of 3 did not start the database container."
+  if [ "$try" -lt 3 ]; then sleep $((try * 10)); fi
+done
+fail "The database container did not start from the image '$DB_IMAGE' in three tries"

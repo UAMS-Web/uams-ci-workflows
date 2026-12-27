@@ -101,6 +101,23 @@ for (const [what, env, message] of [
     })
 }
 
+// The stub counts its `run` calls in a file beside the call log and fails the first `times` of them.
+const flaky = (times) => ({ docker: `[ "$1" = run ] || exit 0\necho x >> "$CALLS.runs"\n[ "$(wc -l < "$CALLS.runs")" -gt ${times} ]`, sleep: 'exit 0' })
+
+test('a container start that fails is tried again, from a removed container', () => {
+    const r = run('start-database.sh', { env: DB, stubs: flaky(2) })
+    assert.equal(r.status, 0, r.out)
+    assert.deepEqual(r.calls.map((c) => c.split(' ').slice(0, 2).join(' ')), ['docker [rm]', 'docker [run]', 'sleep [10]', 'docker [rm]', 'docker [run]', 'sleep [20]', 'docker [rm]', 'docker [run]'])
+    assert.match(r.out, /Try 2 of 3 did not start the database container\./)
+})
+
+test('a container that does not start in three tries fails and names the image', () => {
+    const r = run('start-database.sh', { env: DB, stubs: flaky(99) })
+    assert.equal(r.status, 1)
+    assert.equal(r.calls.filter((c) => c.startsWith('docker [run]')).length, 3)
+    assert.match(r.out, /::error::The database container did not start from the image 'mysql:8\.0' in three tries/)
+})
+
 // download-wordpress.sh
 
 const download = { curl: 'exit 0', tar: 'touch "${@: -1}/wp-settings.php"' }
@@ -147,6 +164,7 @@ test('a download that fails, or that holds no WordPress, exports nothing', () =>
     const refused = run('download-wordpress.sh', { env, stubs: { ...download, curl: 'exit 22' } })
     assert.equal(refused.status, 22)
     assert.match(refused.calls[0], /^curl \[-fsSL\]/, 'curl must fail on an HTTP error')
+    assert.match(refused.calls[0], / \[--retry\] \[3\] \[--retry-all-errors\] /, 'curl must try again after any transfer error')
     assert.deepEqual(refused.exported, [])
     const empty = run('download-wordpress.sh', { env, stubs: { ...download, tar: 'exit 0' } })
     assert.equal(empty.status, 1)
