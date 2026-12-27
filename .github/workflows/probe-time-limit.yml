@@ -1,0 +1,147 @@
+name: Probe time limit
+# Scratch workflow for UAMS-Web/uams-ci-workflows#287. Never to be merged.
+on:
+  push:
+    branches: [probe-287-canceled-jobs]
+    paths: ['.github/workflows/probe-time-limit.yml']
+permissions:
+  contents: read
+jobs:
+  direct_plain:
+    name: direct plain
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: sleep 150
+
+  direct_plain_result_always:
+    name: direct plain result always
+    needs: [direct_plain]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.direct_plain.result }}
+        run: |
+          echo "needs=$RESULT"
+          [ "$RESULT" = success ]
+
+  call_plain_always:
+    name: call plain always
+    uses: ./.github/workflows/probe-called-always.yml
+    with: { seconds: 150, limit: 1, advisory: false }
+
+  call_plain_always_CI:
+    name: call plain always CI
+    needs: [call_plain_always]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.call_plain_always.result }}
+        run: |
+          echo "call=$RESULT"
+          [ "$RESULT" = success ]
+
+  direct_plain_result_unless:
+    name: direct plain result unless
+    needs: [direct_plain]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.direct_plain.result }}
+        run: |
+          echo "needs=$RESULT"
+          [ "$RESULT" = success ]
+
+  call_plain_unless:
+    name: call plain unless
+    uses: ./.github/workflows/probe-called-unless.yml
+    with: { seconds: 150, limit: 1, advisory: false }
+
+  call_plain_unless_CI:
+    name: call plain unless CI
+    needs: [call_plain_unless]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.call_plain_unless.result }}
+        run: |
+          echo "call=$RESULT"
+          [ "$RESULT" = success ]
+
+  direct_advisory:
+    name: direct advisory
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    continue-on-error: true
+    steps:
+      - run: sleep 150
+
+  direct_advisory_result_always:
+    name: direct advisory result always
+    needs: [direct_advisory]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.direct_advisory.result }}
+        run: |
+          echo "needs=$RESULT"
+          [ "$RESULT" = success ]
+
+  call_advisory_always:
+    name: call advisory always
+    uses: ./.github/workflows/probe-called-always.yml
+    with: { seconds: 150, limit: 1, advisory: true }
+
+  call_advisory_always_CI:
+    name: call advisory always CI
+    needs: [call_advisory_always]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.call_advisory_always.result }}
+        run: |
+          echo "call=$RESULT"
+          [ "$RESULT" = success ]
+
+  direct_advisory_result_unless:
+    name: direct advisory result unless
+    needs: [direct_advisory]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.direct_advisory.result }}
+        run: |
+          echo "needs=$RESULT"
+          [ "$RESULT" = success ]
+
+  call_advisory_unless:
+    name: call advisory unless
+    uses: ./.github/workflows/probe-called-unless.yml
+    with: { seconds: 150, limit: 1, advisory: true }
+
+  call_advisory_unless_CI:
+    name: call advisory unless CI
+    needs: [call_advisory_unless]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.call_advisory_unless.result }}
+        run: |
+          echo "call=$RESULT"
+          [ "$RESULT" = success ]

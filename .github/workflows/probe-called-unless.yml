@@ -1,0 +1,31 @@
+name: Probe called unless
+# Scratch workflow for UAMS-Web/uams-ci-workflows#287. Never to be merged.
+on:
+  workflow_call:
+    inputs:
+      seconds: { type: number, required: true }
+      limit: { type: number, required: true }
+      advisory: { type: boolean, required: true }
+permissions:
+  contents: read
+jobs:
+  hold:
+    name: hold
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.limit }}
+    continue-on-error: ${{ inputs.advisory }}
+    steps:
+      - run: sleep ${{ inputs.seconds }}
+
+  result:
+    name: result
+    needs: [hold]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.hold.result }}
+        run: |
+          echo "needs=$RESULT"
+          [ "$RESULT" = success ]
