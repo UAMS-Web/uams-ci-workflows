@@ -115,6 +115,14 @@ test('a pull request that changes no JavaScript source passes with nothing to mu
     assert.match(result.notes.join(' '), /nothing is mutated/)
 })
 
+test('a pull request fails on a path that matches no tracked JavaScript source file, and names that path only', () => {
+    const changed = { EVENT_NAME: 'pull_request', BASE_SHA: BASE, HEAD_SHA: HEAD }
+    const git = repo({ changed: ['README.md'], tracked: ['src/a.mjs', 'lib/a.test.mjs', 'README.md'] })
+    assert.throws(() => plan({ ...changed, PATHS: 'scr' }, { ...configured, git }), /no tracked JavaScript file under scr;/)
+    assert.throws(() => plan({ ...changed, PATHS: 'src lib' }, { ...configured, git }), /no tracked JavaScript file under lib;/)
+    assert.equal(plan({ ...changed, PATHS: 'src' }, { ...configured, git }).run, false)
+})
+
 test('a full run with no JavaScript file under the named paths is a setup error', () => {
     assert.throws(
         () => plan({ EVENT_NAME: 'schedule', PATHS: 'src' }, { ...configured, git: repo({ tracked: ['README.md', 'lib/a.mjs', 'src/a.test.mjs'] }) }),
@@ -182,6 +190,16 @@ test('a line whose annotation ignores more mutants than the limit fails', () => 
     assert.equal(result.failures.length, 1)
     assert.match(result.failures[0], /src\/a\.mjs:5 ignores 6 mutants, over the limit of 5/)
     assert.deepEqual(checkReport(report(...many), { breadthLimit: 6 }).failures, [])
+})
+
+test('a report whose mutants all ended in an error fails, and one that also measured or ignored a mutant does not', () => {
+    const broken = checkReport(report(mutant('RuntimeError', 1), mutant('CompileError', 2)))
+    assert.equal(broken.failures.length, 1)
+    assert.match(broken.failures[0], /every one of the 2 mutants ended in a runtime or compile error/)
+    assert.deepEqual(checkReport(report(mutant('RuntimeError', 1), mutant('Killed', 2))).failures, [])
+    assert.deepEqual(checkReport(report(mutant('RuntimeError', 1), mutant('Ignored', 2, { statusReason: 'r' }))).failures, [])
+    assert.deepEqual(checkReport(report(mutant('Ignored', 2, { statusReason: 'r' }))).failures, [])
+    assert.deepEqual(checkReport(report()).failures, [])
 })
 
 test('ignored mutants stay out of the score', () => {

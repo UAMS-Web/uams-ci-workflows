@@ -128,6 +128,12 @@ export function plan(env, deps = {}) {
         if (kind === 'full') {
             throw new Error(`no tracked JavaScript file under ${paths.join(', ')}; name the directories that hold the first-party source in the paths input`)
         }
+        // A misspelled or renamed path selects nothing on every pull request, which reads as a change with no JavaScript.
+        const tracked = vcs.tracked()
+        const unmatched = paths.filter((path) => selectFiles(tracked, [path]).length === 0)
+        if (unmatched.length > 0) {
+            throw new Error(`no tracked JavaScript file under ${unmatched.join(', ')}; name the directories that hold the first-party source in the paths input`)
+        }
         notes.push(`the change adds or edits no JavaScript source file under ${paths.join(', ')}, so nothing is mutated`)
     }
 
@@ -136,6 +142,8 @@ export function plan(env, deps = {}) {
 
 const DETECTED = new Set(['Killed', 'Timeout'])
 const UNDETECTED = new Set(['Survived', 'NoCoverage'])
+// StrykerJS could not run a mutant with one of these, so it says nothing about the tests.
+const INVALID = new Set(['RuntimeError', 'CompileError'])
 
 /** Reads a Stryker mutation-testing-report-schema document and returns what the job reports and fails on. */
 export function checkReport(report, options = {}) {
@@ -172,7 +180,12 @@ export function checkReport(report, options = {}) {
     const undetected = Object.entries(counts).filter(([status]) => UNDETECTED.has(status)).reduce((sum, [, n]) => sum + n, 0)
     const score = detected + undetected === 0 ? null : (detected / (detected + undetected)) * 100
 
+    const invalid = Object.entries(counts).filter(([status]) => INVALID.has(status)).reduce((sum, [, n]) => sum + n, 0)
+
     const failures = []
+    if (total > 0 && invalid === total) {
+        failures.push(`every one of the ${total} mutants ended in a runtime or compile error, so no test was measured: read the StrykerJS output above`)
+    }
     for (const s of survivors) {
         failures.push(`${s.file}:${s.line} ${s.status} ${s.mutator}${s.replacement ? ` -> ${s.replacement}` : ''}: kill it with a test, remove the code, or annotate it with \`// Stryker disable next-line ${s.mutator}: <reason>\``)
     }
