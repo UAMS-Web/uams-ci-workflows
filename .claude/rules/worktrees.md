@@ -137,3 +137,5 @@ After a half-delete, `git worktree prune --expire=now` frees the branch. If PHPS
 This file owns worktree lifecycle. `EnterWorktree` mechanics stay in its description; branch currency is [`sync-pr-branch`](sync-pr-branch.md); process attribution is [`long-running-commands`](long-running-commands.md).
 
 Evidence, measurements and history: [`worktrees`](../skills/evidence-behind-rules/worktrees.md).
+
+Edited by hand.
