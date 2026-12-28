@@ -33,7 +33,7 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `parallel-safety` | Parallel-safe tests | Linux only | `parallel-safety` |
 | `integration` | Integration | Linux only | `integration` |
 | `integration-floor` | Integration floor | Linux only | `integration` |
-| `result` | Chain result | `ubuntu-latest` | always runs (`if: always()`) |
+| `result` | Chain result | `ubuntu-latest` | runs unless the whole run is canceled |
 
 A check name is followed by its runner, `(<operating system>)`, and a mutation shard adds `, shard <n> of <count>`. Called from a caller's `checks` job, each reports as `checks / <check name> (<operating system>)`. The five mutation jobs sit inside the `mutation` call job, which `ci.yml` runs after `rector` and `phpstan`, so their checks read `checks / Mutation / <check name> (<operating system>)`. Since v0.22.0 `mutate-ignore` and `mutate-plan` wait for `rector` and `phpstan` as well, where before only `mutate` and `mutate-coverage` did.
 
@@ -68,7 +68,7 @@ Two jobs check the `@pest-mutate-ignore` annotations. `mutate-ignore` reads each
 
 ## Chain result
 
-`result` needs every job and runs `if: always()`. It prints each needed job and its result, and fails unless each one succeeded. A `skipped` result is accepted only for a job whose input switched it off, and for `changed-tests` on an event that is not a pull request; `skipped` for any other reason, and `cancelled`, fail it. A caller's `CI` job needs the call, so `CI` passes only when `Chain result` did ([Calling the CI chain](Calling-the-CI-chain.md)).
+`result` needs every job and runs whatever they reported, except in a canceled run, where it ends as `cancelled` without a runner (added after v0.39.7; earlier tags waited for one). It prints each needed job and its result, and fails unless each one succeeded. A `skipped` result is accepted only for a job whose input switched it off, and for `changed-tests` on an event that is not a pull request; `skipped` for any other reason, and `cancelled`, fail it. A caller's `CI` job needs the call, so `CI` passes only when `Chain result` did ([Calling the CI chain](Calling-the-CI-chain.md)).
 
 ## PHP version
 
