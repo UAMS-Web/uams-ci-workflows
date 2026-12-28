@@ -1,0 +1,10 @@
+{
+    "name": "chain-sample",
+    "private": true,
+    "scripts": {
+        "spell": "cspell lint --dot --no-progress README.md docs src tests"
+    },
+    "devDependencies": {
+        "cspell": "^10.7.0"
+    }
+}

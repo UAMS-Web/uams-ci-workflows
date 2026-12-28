@@ -1,0 +1,30 @@
+{
+    "name": "uams-web/chain-sample",
+    "description": "Scratch sample that calls the shared CI chain. Never merged.",
+    "require": {
+        "php": "^8.4"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.32",
+        "pestphp/pest": "^5.3",
+        "phpstan/phpstan": "^2.0",
+        "rector/rector": "^2.7"
+    },
+    "autoload": {
+        "psr-4": {
+            "Sample\\": "src/"
+        }
+    },
+    "scripts": {
+        "mutate": "@php vendor/bin/pest --mutate --path=src",
+        "stan": "phpstan analyse --no-progress",
+        "test": "pest",
+        "test:pint": "pint --test",
+        "test:refactor": "rector --dry-run"
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    }
+}

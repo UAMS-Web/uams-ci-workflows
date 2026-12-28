@@ -1,0 +1,6 @@
+{
+    "version": "0.2",
+    "language": "en",
+    "words": ["PHPStan", "UAMS", "pestphp"],
+    "ignorePaths": [".claude/**", ".agents/**", ".cursor/**", "node_modules/**", "vendor/**", "package-lock.json"]
+}

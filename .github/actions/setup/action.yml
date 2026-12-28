@@ -1,0 +1,13 @@
+name: setup
+inputs:
+  php-version:
+    default: '8.4'
+runs:
+  using: composite
+  steps:
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: ${{ inputs.php-version }}
+        coverage: none
+    - shell: bash
+      run: composer install --no-interaction --no-progress
