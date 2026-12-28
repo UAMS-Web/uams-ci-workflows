@@ -10,7 +10,7 @@ The jobs of `ci.yml`, the runners each is classified for, and the PHP and PCOV s
 | `rector` | Rector | Linux only | `php-checks` |
 | `phpstan` | PHPStan | Linux only | `php-checks` |
 | `mutation` | Mutation (calls `mutate.yml`; holds the five jobs below) | none of its own | `mutate` or `mutate-ignore` |
-| `mutate-ignore` | Mutation annotations (none inert) | all three | `mutate` or `mutate-ignore` |
+| `mutate-ignore` | Mutation annotations (none inert) | Linux only | `mutate` or `mutate-ignore` |
 | `mutate-ignore-breadth` | Mutation annotations (breadth) | Linux only | `mutate` |
 | `mutate-plan` | Plan the mutation shards | `ubuntu-latest` only | `mutate`; on a changed-files run only when `mutate-shards` is not `1` |
 | `mutate-coverage` | Coverage report for the mutation shards | `ubuntu-latest` only | `mutate` with `mutate-shared-coverage`, on a scheduled or dispatched run only |
@@ -57,6 +57,8 @@ Every step runs whether or not an earlier one failed, so one run reports every f
 Two jobs check the `@pest-mutate-ignore` annotations. `mutate-ignore` reads each marker's text and fails on one that cannot apply. On a pull request it also fails a marker the change adds or edits that has no owner line, judged against the pull request's base commit; a push or a scheduled run judges no owner. `mutate-ignore-breadth` runs the `pest-testing` skill's `check-mutate-ignore-breadth.php`, which counts the mutants each annotation removes with the installed mutation plugin, and fails on an annotation that removes no mutant, one that removes more than one mutant of a mutator it names, a bare marker that removes any, or a mention of the marker outside an annotation that removes any. It also fails when it cannot measure: the plugin is not installed, one of its controls fails, a file holding the marker does not parse, or there is no PHP file under the paths. A finding listed in the caller's `tests/mutate-ignore-breadth.baseline.json` passes, and a baseline entry that no longer occurs fails, so the baseline can only shrink.
 
 `mutate-ignore-breadth` runs whenever `mutate` does and needs no other input. It is Linux only, so it runs on `ubuntu-latest` unless `all-platform-jobs` or `windows-jobs` names it. It scans the paths in `mutate-ignore-paths`, or, when that is empty, whichever of `app`, `src`, `includes` and `tests` exist plus each existing entry of `mutate-paths` (a pathspec exclusion or an entry that names nothing is left out with a notice). A missing script fails the job when the caller has the `pest-testing` skill, lists the script in its sync manifest or has a breadth baseline. Restore the script from the skill. An empty or unreadable script also fails. Callers without any of these markers or the script still receive a notice and skip installation. Its timeout is `mutate-ignore-breadth-timeout-minutes` (default `60`), because the check takes more than 15 minutes on a large repository. Added after v0.29.1.
+
+`mutate-ignore` is Linux only after v0.39.7; through v0.39.7 it is classified for all three. On Windows the check also refuses a marker at the end of a code line, which has no effect in a mutation run there. The chain mutates on Ubuntu, where that marker applies. A repository whose developers run mutation on Windows can keep that finding by naming the job in `windows-jobs`.
 
 ## Chain result
 

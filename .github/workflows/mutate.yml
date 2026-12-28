@@ -137,12 +137,15 @@ jobs:
   mutate-ignore:
     name: Mutation annotations (none inert) (${{ matrix.os }})
     if: inputs.mutate || inputs.mutate-ignore
-    # Legs: all three. The check has a branch for a CRLF runtime, and a Windows checkout can be CRLF.
+    # Legs: Linux only. Decided on UAMS-Web/uams-claude-skills#1387: only `pest`, `vitest` and `mutation-smoke` run on all
+    # three (UAMS-Web/uams-ci-workflows#266). On Windows the check also refuses a marker at the end of a code line, which the
+    # plugin does not apply there when the file has LF line endings. The chain's `mutate` job runs on Ubuntu, where such a
+    # marker applies, so that finding matters only to a mutation run on Windows; a caller that wants it names this job in `windows-jobs`.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(format(' {0} ', inputs.all-platform-jobs), ' mutate-ignore ') && '["ubuntu-latest","windows-latest","macos-latest"]' || contains(format(' {0} ', inputs.windows-jobs), ' mutate-ignore ') && '["ubuntu-latest","windows-latest"]' || inputs.linux-only && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        os: ${{ fromJSON(contains(format(' {0} ', inputs.all-platform-jobs), ' mutate-ignore ') && '["ubuntu-latest","windows-latest","macos-latest"]' || contains(format(' {0} ', inputs.windows-jobs), ' mutate-ignore ') && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

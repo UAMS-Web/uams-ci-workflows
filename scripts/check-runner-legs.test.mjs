@@ -10,6 +10,13 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { parseWorkflow, parseCallerInputs, parseNamesFile, compareLegs, conditionHolds, expectedRunners, nestedReader } from './check-runner-legs.mjs'
+import { jobBlocks } from './php-pin.mjs'
+
+/** Each job of a workflow with an `os:` matrix, as [job id, the matrix value as written]. */
+const jobMatrices = (text) => Object.entries(jobBlocks(text)).flatMap(([id, job]) => {
+    const os = job.match(/^ {8}os: (.+)$/m)
+    return os ? [[id, os[1]]] : []
+})
 
 const isTrue = (value) => String(value).toLowerCase() === 'true'
 
@@ -131,16 +138,28 @@ test('a Windows or macOS leg a default caller did not ask for fails, and so does
 
 test('linux-only: false gives each job the runners its classification names', () => {
     const inputs = { 'linux-only': 'false', vitest: 'true', 'mutation-smoke': 'true' }
-    for (const id of ['pest', 'mutate-ignore', 'vitest', 'mutation-smoke']) {
+    for (const id of ['pest', 'vitest', 'mutation-smoke']) {
         assert.deepEqual(runnersOf(id, inputs).slice().sort(), ['macos-latest', 'ubuntu-latest', 'windows-latest'], id)
     }
-    for (const id of ['pint', 'rector', 'phpstan']) assert.deepEqual(runnersOf(id, inputs), ['ubuntu-latest'], id)
+    for (const id of ['pint', 'rector', 'phpstan', 'mutate-ignore']) assert.deepEqual(runnersOf(id, inputs), ['ubuntu-latest'], id)
     assert.deepEqual(runnersOf('mutate', inputs), ['ubuntu-latest'], 'mutate stays on Ubuntu')
     const names = namesFor(inputs)
     assert.deepEqual(liveFindings(names, inputs), [])
     const findings = liveFindings(names.filter((n) => n !== 'checks / Pest (macos-latest)'), inputs)
     assert.equal(findings.length, 1)
     assert.match(findings[0], /job `pest` ran on ubuntu-latest, windows-latest, expected macos-latest, ubuntu-latest, windows-latest \(missing macos-latest\)/)
+})
+
+// UAMS-Web/uams-ci-workflows#266. The classification says what a run is held to; the matrix says what it asks for. This reads the
+// matrix itself, so a job classified Linux only whose matrix still widened under `linux-only: false` fails here.
+test('only pest, vitest and mutation-smoke read linux-only in their matrix, and mutate-ignore is widened by name alone', () => {
+    const matrices = [...jobMatrices(ciText()), ...jobMatrices(readFileSync(join(root, '.github', 'workflows', 'mutate.yml'), 'utf8'))]
+    assert.deepEqual(matrices.filter(([, os]) => /inputs\.linux-only/.test(os)).map(([id]) => id).sort(), ['mutation-smoke', 'pest', 'vitest'])
+    const own = Object.fromEntries(matrices)['mutate-ignore']
+    assert.match(own, /inputs\.all-platform-jobs\), ' mutate-ignore '\) && '\["ubuntu-latest","windows-latest","macos-latest"\]'/)
+    assert.match(own, /inputs\.windows-jobs\), ' mutate-ignore '\) && '\["ubuntu-latest","windows-latest"\]' \|\| '\["ubuntu-latest"\]'\) \}\}$/)
+    assert.deepEqual(runnersOf('mutate-ignore', { 'linux-only': 'false', 'all-platform-jobs': 'mutate-ignore' }).slice().sort(), ['macos-latest', 'ubuntu-latest', 'windows-latest'])
+    assert.deepEqual(runnersOf('mutate-ignore', { 'windows-jobs': 'mutate-ignore' }), ['ubuntu-latest', 'windows-latest'])
 })
 
 test('a caller that still passes linux-only: true runs exactly as a caller that passes nothing', () => {
@@ -197,8 +216,8 @@ test('a gate of two inputs joined by || is off only when both are false', () => 
     const d = live.defaults
     assert.deepEqual(job.gates, ['mutate', 'mutate-ignore'])
     assert.equal(expectedRunners(job, { ...d, mutate: 'false', 'mutate-ignore': 'false' }), 'off')
-    assert.equal(expectedRunners(job, { ...d, 'linux-only': 'false', mutate: 'false', 'mutate-ignore': 'true' }).length, 3)
-    assert.equal(expectedRunners(job, { ...d, 'linux-only': 'false', mutate: 'true', 'mutate-ignore': 'false' }).length, 3)
+    assert.equal(expectedRunners(job, { ...d, 'linux-only': 'false', mutate: 'false', 'mutate-ignore': 'true' }).length, 1)
+    assert.equal(expectedRunners(job, { ...d, 'linux-only': 'false', mutate: 'true', 'mutate-ignore': 'false' }).length, 1)
     assert.equal(expectedRunners(job, { ...d, mutate: 'false', 'mutate-ignore': 'true' }).length, 1, 'the default is one runner')
     assert.deepEqual(expectedRunners(job, { ...d, mutate: 'false', 'mutate-ignore': 'true', 'linux-only': 'true' }), ['ubuntu-latest'])
 })
