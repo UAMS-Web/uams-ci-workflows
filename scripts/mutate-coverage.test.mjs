@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chainResult, declaredInputs, defaultInputs, runStep, stepOf } from './chain-result.mjs'
+import { conditionHolds } from './check-runner-legs.mjs'
 import { jobBlocks } from './php-pin.mjs'
 import { chainText } from './workflow-text.mjs'
 
@@ -81,9 +82,19 @@ test('the gate leaves the shards to run their own suite on every other event, an
     }
 })
 
-test('the job always runs with mutate and exposes the gate, so mutate has something to need', () => {
+test('the job starts only for a full pass that shares its report', () => {
+    const condition = jobBlocks(text)['mutate-coverage'].match(/^ {4}if: (.+)$/m)[1]
+    const on = { ...defaultInputs(text), mutate: true, 'mutate-shared-coverage': true }
+    for (const event of ['schedule', 'workflow_dispatch']) {
+        assert.equal(conditionHolds(condition, on, event), true, event)
+        assert.equal(conditionHolds(condition, { ...on, 'mutate-shared-coverage': false }, event), false, event)
+        assert.equal(conditionHolds(condition, { ...on, mutate: false }, event), false, event)
+    }
+    for (const event of ['pull_request', 'push', 'merge_group']) assert.equal(conditionHolds(condition, on, event), false, event)
+})
+
+test('the job needs no other job and exposes the gate', () => {
     const job = jobBlocks(text)['mutate-coverage']
-    assert.match(job, /^ {4}if: inputs\.mutate$/m)
     assert.doesNotMatch(job, /^ {4}needs:/m)
     assert.match(jobBlocks(text).mutation, /^ {4}needs: \[rector, phpstan\]$/m)
     assert.match(job, /^ {6}shared: \$\{\{ steps\.gate\.outputs\.shared \}\}$/m)

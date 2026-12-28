@@ -2,8 +2,8 @@
 // text and not a retyped copy: the `result` job's `Every needed job succeeded` step, with the expressions its `env:`
 // block computes from the caller's inputs, and the `mutate` job's checkout and `Check out the named submodules` step.
 //
-// The `env:` expressions are evaluated over a fixed allow-list of tokens: `inputs.<name>`, single-quoted strings,
-// `!`, `&&`, `||`, parentheses, commas and `format()` whose template is placeholders only. `&&` and `||` return an
+// The `env:` expressions are evaluated over a fixed allow-list of tokens: `inputs.<name>`, `github.event_name`,
+// single-quoted strings, `startsWith()`, `!`, `&&`, `||`, parentheses, commas and `format()` whose template is placeholders only. `&&` and `||` return an
 // operand in a workflow expression as in JavaScript. A token outside the list throws, so a new construct in the
 // expression makes the tests fail loudly instead of evaluating wrongly.
 
@@ -71,10 +71,10 @@ function parseStep(body) {
     return step
 }
 
-const ALLOWED = /^(?:inputs\.[A-Za-z0-9_-]+|'[^']*'|format|==|!=|!|&&|\|\||\(|\)|,|\s+)+$/
+const ALLOWED = /^(?:inputs\.[A-Za-z0-9_-]+|github\.event_name|'[^']*'|format|startsWith|==|!=|!|&&|\|\||\(|\)|,|\s+)+$/
 
-// The value an `env:` entry such as `${{ inputs.x && 'a ' || '' }}` takes for the given inputs, as a string.
-export function evaluate(raw, inputs) {
+// The value an `env:` entry such as `${{ inputs.x && 'a ' || '' }}` takes for the given inputs and event, as a string.
+export function evaluate(raw, inputs, event = 'pull_request') {
     const m = raw.match(/^\$\{\{ (.+) \}\}$/)
     if (!m) return raw
     const expr = m[1]
@@ -82,12 +82,13 @@ export function evaluate(raw, inputs) {
     const js = expr.replace(/inputs\.([A-Za-z0-9_-]+)/g, (_, name) => {
         if (!(name in inputs)) throw new Error(`no value for inputs.${name}`)
         return `inputs[${JSON.stringify(name)}]`
-    })
+    }).replace(/github\.event_name/g, JSON.stringify(event))
+    const startsWith = (text, start) => String(text).toLowerCase().startsWith(String(start).toLowerCase())
     const format = (template, ...args) => {
         if (!/^(?:\{\d+\})*$/.test(template)) throw new Error(`format template is not placeholders only: ${template}`)
         return template.replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n)] ?? ''))
     }
-    return String(new Function('inputs', 'format', `return (${js})`)(inputs, format))
+    return String(new Function('inputs', 'format', 'startsWith', `return (${js})`)(inputs, format, startsWith))
 }
 
 // Runs a step's shell under `bash -eo pipefail`, which is how a `shell: bash` step runs, with `env` added, in `cwd`.
@@ -97,15 +98,16 @@ export function runStep(script, env, cwd = undefined) {
     return { status: r.status, stdout: r.stdout, stderr: r.stderr }
 }
 
-// The `result` job's verdict for `results` (a job id to a result map; every other needed job succeeds) under `inputs`.
-export function chainResult(text, results, inputs) {
+// The `result` job's verdict for `results` (a job id to a result map; every other needed job succeeds) under `inputs`,
+// for a run of `event`.
+export function chainResult(text, results, inputs, event = 'pull_request') {
     const step = stepOf(text, 'result', 'Every needed job succeeded')
     if (step === null || step.run === null) throw new Error('no `Every needed job succeeded` step in the `result` job')
     const needsLine = normalize(jobBlocks(text).result).match(/^ {4}needs: \[(.+)\]$/m)
     if (!needsLine) throw new Error('the `result` job has no `needs:` list')
     const needs = Object.fromEntries(needsLine[1].split(',').map((s) => s.trim()).map((id) => [id, { result: results[id] ?? 'success', outputs: {} }]))
     const env = {}
-    for (const [key, raw] of Object.entries(step.env)) env[key] = key === 'NEEDS' ? JSON.stringify(needs) : evaluate(raw, inputs)
+    for (const [key, raw] of Object.entries(step.env)) env[key] = key === 'NEEDS' ? JSON.stringify(needs) : evaluate(raw, inputs, event)
     return { ...runStep(step.run, env), env }
 }
 

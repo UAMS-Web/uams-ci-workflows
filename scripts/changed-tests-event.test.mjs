@@ -1,7 +1,7 @@
-// Run with `node --test scripts/*.test.mjs`. The `changed-tests` job does its work only on a pull request
-// (UAMS-Web/uams-ci-workflows#174): its first step decides from the event, and every later step but the PHP pin read is
-// gated on that decision, so a push, a schedule or a manual dispatch checks out and installs nothing and the job passes.
-// These tests run the job's own step text, read out of `ci.yml`, under bash. Measured on macOS and in CI on Ubuntu.
+// Run with `node --test scripts/*.test.mjs`. The `changed-tests` job runs only on a pull request
+// (UAMS-Web/uams-ci-workflows#174, #273): its `if:` reads the event, so a push, a schedule or a manual dispatch starts no
+// runner for it, and the `result` job accepts that skip under the same condition and no other. These tests evaluate the
+// job's own `if:` and run its compare step, both read out of `ci.yml`.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,12 +10,14 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { join, dirname, delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { chainResult, defaultInputs } from './chain-result.mjs'
+import { conditionHolds } from './check-runner-legs.mjs'
 import { jobBlocks } from './php-pin.mjs'
+import { chainText } from './workflow-text.mjs'
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows')
 const ci = readFileSync(join(dir, 'ci.yml'), 'utf8').replace(/\r\n/g, '\n')
 const job = jobBlocks(ci)['changed-tests']
-const GATE = "if: steps.event.outputs.compare == 'true'"
 
 /** The `run:` block of the named step of the job, with its indentation removed. */
 const runOf = (name) => {
@@ -54,45 +56,30 @@ const runStep = (name, env) => {
     }
 }
 
-for (const event of ['pull_request', 'pull_request_target']) {
-    test(`a ${event} run compares`, () => {
-        const r = runStep('Find a pull request to compare', { EVENT: event })
-        assert.equal(r.status, 0, r.stderr)
-        assert.equal(r.output, 'compare=true\n')
+const condition = job.match(/^ {4}if: (.+)$/m)[1]
+const defaults = defaultInputs(chainText())
+
+for (const [event, runs] of [['pull_request', true], ['pull_request_target', true], ['push', false], ['schedule', false], ['workflow_dispatch', false], ['merge_group', false]]) {
+    test(`a ${event} run ${runs ? 'starts' : 'does not start'} the job, and the result job accepts the skip only where it does not`, () => {
+        assert.equal(conditionHolds(condition, defaults, event), runs)
+        const r = chainResult(chainText(), { 'changed-tests': 'skipped' }, defaults, event)
+        assert.equal(r.status, runs ? 1 : 0, r.stdout)
+        if (runs) assert.match(r.stdout, /::error::changed-tests reported skipped/)
     })
 }
 
-for (const event of ['push', 'schedule', 'workflow_dispatch', 'merge_group']) {
-    test(`a ${event} run does not compare, and the step passes`, () => {
-        const r = runStep('Find a pull request to compare', { EVENT: event })
-        assert.equal(r.status, 0, r.stderr)
-        assert.equal(r.output, 'compare=false\n')
-        assert.match(r.stdout, new RegExp(`^${event} is not a pull request, so there is nothing to compare`, 'm'))
-    })
-}
-
-test('the decision is the first step, and reads the event through the environment', () => {
-    const steps = job.split(/^ {6}- /m).slice(1)
-    assert.match(steps[0], /^name: Find a pull request to compare\n {8}id: event\n/)
-    assert.match(steps[0], /^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m)
-    assert.doesNotMatch(runOf('Find a pull request to compare'), /\$\{\{/)
-})
-
-test('every step after the decision but the PHP pin read is gated on it, the checkout and the setup action included', () => {
-    const steps = job.split(/^ {6}- /m).slice(2)
-    assert.ok(steps.length >= 5, `read ${steps.length} steps after the decision`)
-    for (const s of steps) {
-        if (s.startsWith('name: Read the PHP pin')) continue
-        // The extensions step (#206) also waits for a declared extension; it still waits on the decision first.
-        const withExtensions = s.startsWith('name: Install the declared PHP extensions') && s.includes("\n        if: steps.event.outputs.compare == 'true' && inputs.extensions != ''\n")
-        assert.ok(withExtensions || s.startsWith(GATE) || s.includes(`\n        ${GATE}\n`), s.split('\n')[0])
+test('with the input off, no event starts the job and the skip is accepted', () => {
+    const off = { ...defaults, 'changed-tests': false }
+    for (const event of ['pull_request', 'push']) {
+        assert.equal(conditionHolds(condition, off, event), false, event)
+        assert.equal(chainResult(chainText(), { 'changed-tests': 'skipped' }, off, event).status, 0, event)
     }
-    assert.ok(steps.some((s) => s.startsWith(`${GATE}\n        uses: actions/checkout@v7`)), 'checkout is not gated')
-    assert.ok(steps.some((s) => s.startsWith(`${GATE}\n        uses: ./.github/actions/setup`)), 'setup is not gated')
 })
 
-test('the job condition is the input alone, so a push still reports the job as run and passing', () => {
-    assert.match(job, /^ {4}if: inputs\.changed-tests$/m)
+test('a failed or cancelled job fails the result on every event', () => {
+    for (const event of ['pull_request', 'push']) {
+        for (const result of ['failure', 'cancelled']) assert.equal(chainResult(chainText(), { 'changed-tests': result }, defaults, event).status, 1, `${event} ${result}`)
+    }
 })
 
 test('on a pull request the compare step runs the script as before, one --tests per path', () => {

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { conditionHolds } from './check-runner-legs.mjs'
 import { planScript, selectScript } from './mutate-shards.mjs'
 import { jobBlocks } from './php-pin.mjs'
 import { chainText } from './workflow-text.mjs'
@@ -253,7 +254,40 @@ test('the aggregate job reads the mutation job and treats it as switched off wit
     assert.match(jobs.result, /needs: \[[^\]]*\bmutation\b[^\]]*\]/)
     assert.match(jobs.result, /\(!inputs\.mutate && !inputs\.mutate-ignore\) && 'mutation '/)
     assert.match(jobs.mutate, /needs: \[mutate-plan, mutate-coverage\]/)
-    assert.match(jobs.mutate, /shard: \$\{\{ fromJSON\(needs\.mutate-plan\.outputs\.shards\) \}\}/)
+    const shard = jobs.mutate.match(/shard: \$\{\{ fromJSON\(needs\.mutate-plan\.result == 'skipped' && '([^']+)' \|\| needs\.mutate-plan\.outputs\.shards\) \}\}/)
+    assert.ok(shard, 'the matrix reads the plan, or the fixed one where the plan was skipped')
+    assert.deepEqual(JSON.parse(shard[1]), SINGLE)
+    assert.ok(script.includes(`single='${shard[1]}'`), 'the fixed plan is the one the plan step writes for one shard')
+})
+
+// UAMS-Web/uams-ci-workflows#273
+test('the plan starts no runner where it could only write the fixed single shard', () => {
+    const condition = jobBlocks(ciText)['mutate-plan'].match(/^ {4}if: (.+)$/m)[1]
+    const inputs = (shards, mutate = true) => ({ mutate, 'mutate-shards': shards })
+    for (const event of ['pull_request', 'push', 'merge_group']) {
+        assert.equal(conditionHolds(condition, inputs(1), event), false, event)
+        for (const shards of [0, 2, 4]) assert.equal(conditionHolds(condition, inputs(shards), event), true, `${event} ${shards}`)
+        assert.deepEqual(plan({ shards: '1', files: { 'src/A.php': 1 }, event }).shards, SINGLE, event)
+    }
+    for (const event of ['schedule', 'workflow_dispatch']) {
+        for (const shards of [1, 4]) assert.equal(conditionHolds(condition, inputs(shards), event), true, `${event} ${shards}`)
+        assert.equal(conditionHolds(condition, inputs(4, false), event), false, event)
+    }
+})
+
+test('mutate runs after a plan and a report that succeeded or were skipped, and not after one that failed', () => {
+    const job = jobBlocks(ciText).mutate
+    const condition = job.match(/^ {4}if: \$\{\{ (.+) \}\}$/m)[1]
+    const js = condition.replace(/needs\.(mutate-plan|mutate-coverage)\.result/g, 'results["$1"]').replace(/inputs\.mutate\b/g, 'mutate')
+    const holds = (planned, covered, mutate = true) => new Function('results', 'mutate', 'cancelled', `return (${js})`)({ 'mutate-plan': planned, 'mutate-coverage': covered }, mutate, () => false)
+    for (const planned of ['success', 'skipped']) for (const covered of ['success', 'skipped']) assert.equal(holds(planned, covered), true, `${planned} ${covered}`)
+    for (const bad of ['failure', 'cancelled']) {
+        assert.equal(holds(bad, 'skipped'), false, bad)
+        assert.equal(holds('success', bad), false, bad)
+    }
+    assert.equal(holds('success', 'success', false), false)
+    // A plan or a report is skipped by its own `if:` alone, because neither needs another job.
+    for (const id of ['mutate-plan', 'mutate-coverage']) assert.doesNotMatch(jobBlocks(ciText)[id], /^ {4}needs:/m, id)
 })
 
 // The `mutate` leg's own step, run with a shard's matrix values. Only the shard branch is run here: the changed-files
