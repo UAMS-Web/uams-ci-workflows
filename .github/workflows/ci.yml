@@ -266,7 +266,7 @@ on:
         type: number
         default: 60
       mutate-ignore-paths:
-        description: Space-separated paths the mutate-ignore and mutate-ignore-breadth jobs scan for `@pest-mutate-ignore` annotations (UAMS-Web/uams-claude-skills#534). Empty keeps each script's own default, whichever of app, src and tests exist, and includes as well for mutate-ignore-breadth. A WordPress plugin names its source directory, such as includes.
+        description: Space-separated paths the mutate-ignore and mutate-ignore-breadth jobs scan for `@pest-mutate-ignore` annotations (UAMS-Web/uams-claude-skills#534). Empty reads whichever of app, src and tests exist, with each existing entry of mutate-paths for mutate-ignore, and with includes for mutate-ignore-breadth. A WordPress plugin names its source directory, such as includes.
         type: string
         default: ''
       mutate-paths:
@@ -378,7 +378,7 @@ on:
         type: boolean
         default: false
       compatibility-highest-advisory:
-        description: Make the compatibility-highest job advisory (UAMS-Web/uams-claude-skills#1333, #1339). With compatibility-highest also true, the job carries continue-on-error, so a failing leg stays red in its log, with the resolved statamic/cms version, and a warning annotation names it, but the job reads success to the Chain result job and to a caller's job that calls this workflow. A cancelled leg still fails Chain result. Off by default, so a failing leg fails the chain unless the caller asks.
+        description: Make the compatibility-highest job advisory (UAMS-Web/uams-claude-skills#1333, UAMS-Web/uams-claude-skills#1339). With compatibility-highest also true, the job carries continue-on-error, so a failing leg stays red in its log, with the resolved statamic/cms version, and a warning annotation names it, but the job reads success to the Chain result job and to a caller's job that calls this workflow. A cancelled leg still fails Chain result. Off by default, so a failing leg fails the chain unless the caller asks.
         type: boolean
         default: false
       js-mutation:
@@ -426,7 +426,7 @@ on:
         type: string
         default: postgres
       pest-mysql-image:
-        description: A mysql image, such as mysql:8.4, that the pest job starts as a database service on 127.0.0.1 port 3306 (UAMS-Web/uams-claude-skills#1074). The user is root with no password, and the database is pest-mysql-database. The default, empty, starts no service. The service is Linux only, so a pest job that also asks for a Windows or macOS leg fails there. Only the pest job gets it; the changed-tests and mutate jobs have no database, and a suite that needs one for them keeps those jobs in the caller (decided on UAMS-Web/uams-claude-skills#1042 for PostgreSQL, and the same here). The WordPress mutation job's MySQL service is its own (mutate-wordpress-image).
+        description: A mysql image, such as mysql:8.4, that the pest job starts as a database service on 127.0.0.1 port 3306 (UAMS-Web/uams-claude-skills#1074). The user is root with no password, and the database is pest-mysql-database. The default, empty, starts no service. The service is Linux only, so a pest job that also asks for a Windows or macOS leg fails there. Only the pest job gets it; the changed-tests and mutate jobs have no database, and a suite that needs one for them keeps those jobs in the caller (decided on UAMS-Web/uams-claude-skills#1042 for PostgreSQL, and the same here). The WordPress mutation job's MySQL service is its own (mutate-wordpress-database-image).
         type: string
         default: ''
       pest-mysql-database:
@@ -486,7 +486,7 @@ on:
         type: string
         default: ''
       changed-tests:
-        description: Run the changed-tests job, which runs a pull request's changed test files against the base branch's source and reports each file (UAMS-Web/uams-claude-skills#876, decided on #865). It reports and never gates, so only a comparison that could not run fails it. On an event other than a pull request it passes without checking out or installing anything (UAMS-Web/uams-ci-workflows#174). On by default (UAMS-Web/uams-claude-skills#1090); pass `false` to turn it off, as a suite whose unit tests need a database or host application must. Needs the `pest-testing` skill's changed-tests-against-base.mjs.
+        description: Run the changed-tests job, which runs a pull request's changed test files against the base branch's source and reports each file (UAMS-Web/uams-claude-skills#876, decided on UAMS-Web/uams-claude-skills#865). It reports and never gates, so only a comparison that could not run fails it. On an event other than a pull request the job is skipped, and the result job accepts that skip (UAMS-Web/uams-ci-workflows#273). On by default (UAMS-Web/uams-claude-skills#1090); pass `false` to turn it off, as a suite whose unit tests need a database or host application must. Needs the `pest-testing` skill's changed-tests-against-base.mjs.
         type: boolean
         default: true
       changed-tests-paths:
@@ -641,19 +641,28 @@ jobs:
             node "$script"
           fi
 
-      # The four jobs these checks were had ids a caller could name in a leg input. Such a name would now add no leg and say nothing.
-      - name: No leg input names a job this one replaced
+      # Each job looks for its own id between spaces in the leg inputs, so a name no job has, or one with a comma or a line
+      # break beside it, would add no leg and say nothing (UAMS-Web/uams-ci-workflows#280). `JOBS` holds the id of every
+      # job that reads the inputs. The four jobs the checks above were have a message of their own.
+      - name: Every name in a leg input is a job
         if: ${{ !cancelled() }}
         shell: bash
         env:
           LEGS: ${{ inputs.all-platform-jobs }} ${{ inputs.windows-jobs }}
+          JOBS: composer-validate tracked-files pint rector phpstan mutation-smoke pest encoding-guard vitest vite-build browser-tests compatibility-highest js-mutation floor-lint download-archive phpcs guard dev-lint changed-tests spell parallel-safety integration integration-floor mutate-ignore mutate-ignore-breadth
         run: |
           failed=0
-          for id in synced-files no-emoji no-em-dashes aggregate-needs; do
-            if [[ " ${LEGS,,} " == *" $id "* ]]; then
-              echo "::error::all-platform-jobs or windows-jobs names $id, which is now a step of the tracked-files job. Name tracked-files instead."
-              failed=1
-            fi
+          # `tr` and not `${LEGS,,}`: macOS ships bash 3.2, which has no such form.
+          IFS=' ' read -r -d '' -a names < <(printf '%s' "$LEGS" | tr '[:upper:]' '[:lower:]') || true
+          for id in "${names[@]}"; do
+            case " $JOBS " in *" $id "*) continue ;; esac
+            case "$id" in
+              synced-files|no-emoji|no-em-dashes|aggregate-needs)
+                echo "::error::all-platform-jobs or windows-jobs names $id, which is now a step of the tracked-files job. Name tracked-files instead." ;;
+              *)
+                echo "::error::all-platform-jobs or windows-jobs names $(printf '%q' "$id"), which is no job that reads them, so it adds no runner. Separate job ids with single spaces." ;;
+            esac
+            failed=1
           done
           exit "$failed"
 
@@ -979,7 +988,7 @@ jobs:
           COMMAND: ${{ inputs.pest-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::pest-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
       # With `pest-report` set, the custom command has to have written that report: a missing or empty file
       # fails the job here, so the checks below never read nothing and pass. The report is copied to
@@ -1082,7 +1091,7 @@ jobs:
           COMMAND: ${{ inputs.encoding-guard-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::encoding-guard is on but encoding-guard-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   vitest:
     name: JS unit tests (${{ matrix.os }})
@@ -1120,7 +1129,7 @@ jobs:
           COMMAND: ${{ inputs.vitest-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::vitest is on but vitest-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   vite-build:
     name: Vite build (${{ matrix.os }})
@@ -1199,7 +1208,7 @@ jobs:
           COMMAND: ${{ inputs.vite-build-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::vite-build is on but vite-build-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   browser-tests:
     name: Browser tests (${{ matrix.os }})
@@ -1296,7 +1305,7 @@ jobs:
           COMMAND: ${{ inputs.browser-tests-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::browser-tests is on but browser-tests-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   compatibility-highest:
     name: Compatibility highest statamic/cms (${{ matrix.os }})
@@ -1514,7 +1523,7 @@ jobs:
           COMMAND: ${{ inputs.mutation-smoke-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::mutation-smoke is on but mutation-smoke-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   floor-lint:
     name: Floor lint (PHP ${{ inputs.floor-lint-php }}) (${{ matrix.os }})
@@ -1543,7 +1552,7 @@ jobs:
           COMMAND: ${{ inputs.floor-lint-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::floor-lint is on but floor-lint-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   download-archive:
     name: Download archive (${{ matrix.os }})
@@ -1571,7 +1580,7 @@ jobs:
           COMMAND: ${{ inputs.download-archive-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::download-archive is on but download-archive-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   phpcs:
     name: phpcs (WordPress security sniffs) (${{ matrix.os }})
@@ -1634,7 +1643,7 @@ jobs:
           COMMAND: ${{ inputs.phpcs-command }}
         run: |
           if [ -z "$COMMAND" ]; then echo "::error::phpcs is on but phpcs-command is empty"; exit 1; fi
-          bash -c "$COMMAND"
+          bash -eo pipefail -c "$COMMAND"
 
   guard:
     name: Guard against tracked secrets or personal data (${{ matrix.os }})
@@ -1893,7 +1902,7 @@ jobs:
           if [ -z "$COMMAND" ]; then echo "::error::spell is on but spell-command is empty"; exit 1; fi
           if [[ "$EVENT" != pull_request* ]]; then
             echo "$EVENT run: running the whole-tree command: $COMMAND"
-            bash -c "$COMMAND"
+            bash -eo pipefail -c "$COMMAND"
             exit 0
           fi
           if ! git rev-parse --verify --quiet "origin/$BASE_REF" > /dev/null; then

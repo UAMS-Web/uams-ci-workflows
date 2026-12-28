@@ -141,6 +141,16 @@ No tracked PHP file under <mutate-paths>, so there is nothing to shard
 
 **Fix:** set `mutate-paths` to the directories that hold the source, or pass `mutate: false` in a repository with nothing to mutate.
 
+## A mutation path matches no PHP file
+
+```text
+mutate-paths names <path>, which matches no tracked PHP file, so nothing under it is ever mutated
+```
+
+**Cause:** the entry is misspelled, or its file or directory was renamed or removed. Through v0.39.7 a pull request passed with nothing mutated.
+
+**Fix:** correct the entry or remove it. An exclusion such as `:(exclude)src/Country.php` may match nothing.
+
 ## A path the shard list or --path cannot carry
 
 ```
@@ -198,15 +208,16 @@ job `<id>` ran on <runners>, expected <runners> (<detail>)
 
 **Fix:** read the job's `# Legs:` line and the inputs passed. A job that did not start because one it needs failed is fixed by fixing that job. See [Choosing runners for each job](Choosing-runners-for-each-job.md).
 
-## A leg input names a job that is now a step
+## A leg input names a job that does not exist
 
 ```text
 all-platform-jobs or windows-jobs names no-emoji, which is now a step of the tracked-files job. Name tracked-files instead.
+all-platform-jobs or windows-jobs names pests, which is no job that reads them, so it adds no runner. Separate job ids with single spaces.
 ```
 
-**Cause:** `synced-files`, `no-emoji`, `no-em-dashes` and `aggregate-needs` were jobs of their own through v0.39.7 and are steps of `tracked-files` after it, so naming one adds no runner.
+**Cause:** `synced-files`, `no-emoji`, `no-em-dashes` and `aggregate-needs` were jobs of their own through v0.39.7 and are steps of `tracked-files` after it, so naming one adds no runner. Any other name in the message is misspelled, is a job that takes no leg input, or is joined to the next one by a comma or a line break.
 
-**Fix:** name `tracked-files` in the input, or remove the old name.
+**Fix:** name `tracked-files` in the input, or remove the old name. For another name, use a job id from [Jobs](Jobs.md) and separate the ids with spaces, on one line.
 
 ## The PHP installed is not the patch pinned
 

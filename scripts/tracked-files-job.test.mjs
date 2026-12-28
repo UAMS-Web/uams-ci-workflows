@@ -1,7 +1,7 @@
 // Run with `node --test scripts/*.test.mjs`. Covers the `tracked-files` job of UAMS-Web/uams-ci-workflows#273 by reading
 // the workflow's own text: the checks that four jobs ran are steps of one always-on job, each step runs whether or not
 // an earlier one failed, and the `result` job waits for the job. The last step's shell is run, since it is what tells a
-// caller that a leg input names a job that is gone. The scripts' own behavior is tested in
+// caller that a leg input names a job that is gone or never was (#280). The scripts' own behavior is tested in
 // UAMS-Web/uams-claude-skills, where they live.
 
 import assert from 'node:assert/strict'
@@ -22,7 +22,7 @@ const CHECKS = {
     'No em dashes in durable records': 'writing-comments/scripts/check-no-em-dashes.mjs',
     'Aggregate needs': 'code-quality/scripts/check-aggregate-needs.mjs',
 }
-const LEGS = 'No leg input names a job this one replaced'
+const LEGS = 'Every name in a leg input is a job'
 const steps = job.split(/^ {6}- /m).slice(1)
 const stepText = (name) => steps.find((s) => s.startsWith(`name: ${name}\n`))
 
@@ -70,9 +70,21 @@ describe('the tracked-files job', () => {
     })
 })
 
-describe('a leg input that names a job this one replaced', () => {
+describe('a leg input that names no job', () => {
     const step = stepOf(text, 'tracked-files', LEGS)
-    const legs = (value) => runStep(step.run, { LEGS: value })
+    const legs = (value) => runStep(step.run, { LEGS: value, JOBS: step.env.JOBS })
+
+    it('knows every job that reads the leg inputs, and no other', () => {
+        const reads = Object.entries(jobBlocks(text))
+            .filter(([id, block]) => block.includes(`contains(format(' {0} ', inputs.windows-jobs), ' ${id} ')`))
+            .map(([id]) => id)
+        assert.ok(reads.length >= 20, `found ${reads.length} jobs`)
+        assert.deepEqual(step.env.JOBS.split(' ').sort(), reads.sort())
+    })
+
+    it('uses no form macOS bash 3.2 lacks, since a caller can name tracked-files for a macOS leg', () => {
+        assert.doesNotMatch(step.run.replace(/^\s*#.*$/gm, ''), /\$\{\w+(,,|\^\^)|mapfile|readarray|declare -A/)
+    })
 
     it('reads both leg inputs', () => {
         assert.equal(step.env.LEGS, '${{ inputs.all-platform-jobs }} ${{ inputs.windows-jobs }}')
@@ -87,7 +99,15 @@ describe('a leg input that names a job this one replaced', () => {
         assert.equal((legs('Synced-Files no-emoji').stdout.match(/::error::/g) ?? []).length, 2)
     })
 
-    it('passes with no leg input, with the new id, and with an id that only contains an old one', () => {
-        for (const value of [' ', 'pest tracked-files', 'my-no-emoji-job']) assert.equal(legs(value).status, 0, value)
+    it('fails on an id no job has, and on a separator that is not a space', () => {
+        for (const [value, named] of [['pests', 'pests'], ['pest my-no-emoji-job', 'my-no-emoji-job'], ['mutate', 'mutate'], ['pest,vitest', 'pest\\,vitest'], ['pest\nvitest', "$'pest\\nvitest'"], ['*', '\\*']]) {
+            const r = legs(value)
+            assert.equal(r.status, 1, value)
+            assert.ok(r.stdout.includes(`names ${named}, which is no job that reads them`), r.stdout)
+        }
+    })
+
+    it('passes with no leg input, with ids in any case, and with more than one space', () => {
+        for (const value of [' ', 'pest tracked-files', 'Pest  mutate-ignore ']) assert.equal(legs(value).status, 0, value)
     })
 })

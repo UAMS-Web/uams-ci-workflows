@@ -13,7 +13,8 @@ import { jobBlocks } from './php-pin.mjs'
 const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const jobs = jobBlocks(ci)
 
-const RUNS_COMMAND = /bash -c "\$COMMAND"/
+const RUNS_COMMAND = /bash (?:-eo pipefail )?-c "\$COMMAND/
+const STRICT = /bash -eo pipefail -c "\$COMMAND/
 const CHECKS_COMMAND = /if \[ -z "\$COMMAND" \]; then echo "::error::[^"]*-command is empty"; exit 1; fi/
 
 /** The steps of a job that run `$COMMAND`, each with its `run:` text. */
@@ -77,6 +78,13 @@ for (const name of ['vitest', 'vite-build', 'browser-tests', 'spell']) {
             assert.equal(run(text, 'exit 7').status, 7)
         })
 
+        it('fails when a line before the last one fails, or a command of a pipeline does (#279)', () => {
+            const lines = run(text, 'false\necho last')
+            assert.equal(lines.status, 1, lines.stderr)
+            assert.doesNotMatch(lines.stdout, /^last$/m)
+            assert.equal(run(text, 'false | cat').status, 1)
+        })
+
         it('has a default, so a caller that leaves the input unset runs that', () => {
             assert.match(defaultOf(`${name}-command`) ?? '', /^npm run \S+$/)
         })
@@ -98,6 +106,18 @@ describe('every step of `ci.yml` that runs `$COMMAND`', () => {
             const check = text.search(CHECKS_COMMAND)
             assert.ok(check !== -1 && check < text.search(RUNS_COMMAND), `${name} runs its command unchecked`)
         }
+    })
+
+    it('stops at the first failure, as a step with `shell: bash` does (#279)', () => {
+        for (const { name, run: text } of found) assert.match(text, STRICT, name)
+        assert.doesNotMatch('bash -c "$COMMAND"', STRICT)
+    })
+
+    it('has the same options in `mutate.yml`', () => {
+        const mutate = readFileSync(new URL('../.github/workflows/mutate.yml', import.meta.url), 'utf8')
+        const lines = mutate.split('\n').filter((line) => RUNS_COMMAND.test(line))
+        assert.equal(lines.length, 3)
+        for (const line of lines) assert.match(line, STRICT)
     })
 
     it('is searched by a pattern that misses a step without the check', () => {

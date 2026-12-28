@@ -4,7 +4,7 @@ Every job runs as a matrix over the operating system, and a caller that passes n
 
 1. **Run everything on Linux:** pass nothing. `linux-only` defaults to `true`, so every job loses its Windows and macOS legs, except the jobs named in `all-platform-jobs` or `windows-jobs`. A caller that still passes `linux-only: true` runs the same.
 
-2. **Run some jobs on all three runners:** name their job ids, separated by spaces, in `all-platform-jobs`. A Linux-only job gains its Windows and macOS legs, and a three-runner job keeps them. Do not name `browser-tests`, `compatibility-highest`, `integration` or `integration-floor`: each fails on a Windows or macOS leg, with a message naming the two inputs. The same holds for `windows-jobs`.
+2. **Run some jobs on all three runners:** name their job ids, separated by spaces, in `all-platform-jobs`. A Linux-only job gains its Windows and macOS legs, and a three-runner job keeps them. Do not name `browser-tests`, `compatibility-highest`, `integration` or `integration-floor`: each fails on a Windows or macOS leg, with a message naming the two inputs. The same holds for `windows-jobs`. A name that is no job's id fails the `tracked-files` job, which prints it.
 
    ```yaml
    with:

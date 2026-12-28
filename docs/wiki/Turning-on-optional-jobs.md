@@ -58,6 +58,10 @@ Several jobs are off until the caller passes `true` for the input of the same na
 
 **Note:** `guard-patterns` adds to the built-in patterns (`wp-config.php`, `.sql` and `.sql.gz`, `.csv`, `.tsv`, `.xls` and `.xlsx`, `.env` and `.env.<anything>`, `.pem`, `.key`) and never replaces them. A tracked `.env.example` is the one name the built-in `.env` pattern lets through. `dev-lint` always skips `vendor` and `node_modules`.
 
+## How a command input runs
+
+Each command input runs as `bash -eo pipefail -c "<command>"`. A command with several lines stops at the first line that fails, and a pipeline fails when any command in it fails. Through v0.39.7 only the last command decided the result. Write `|| true` after a command that may fail.
+
 ## Reference
 
 - [Inputs](Inputs.md): every input and its default.
