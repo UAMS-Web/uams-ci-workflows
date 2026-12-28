@@ -9,14 +9,17 @@ permissions:
   contents: read
 
 jobs:
-  before:
-    uses: UAMS-Web/uams-ci-workflows/.github/workflows/ci.yml@v0.39.6
-  after:
+  checks:
     uses: UAMS-Web/uams-ci-workflows/.github/workflows/ci.yml@v0.41.0
+    with:
+      linux-only: false
+      spell: true
+      changed-tests-paths: tests
+      changed-tests-exclude: tests/Integration
 
   ci:
     name: CI
-    needs: [before, after]
+    needs: [checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

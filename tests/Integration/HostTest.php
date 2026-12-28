@@ -7,7 +7,7 @@ use Host\Application\TestCase;
 
 class HostTest extends TestCase
 {
-    public function test_host(): void
+    public function test_host_boots(): void
     {
         $this->assertTrue(true);
     }
