@@ -309,11 +309,12 @@ jobs:
           php .claude/skills/pest-testing/scripts/check-mutate-ignore-breadth.php $paths
 
   # Splits a scheduled or dispatched full mutation pass into `mutate-shards` lists of files, one per `mutate` leg
-  # (UAMS-Web/uams-ci-workflows#62). It runs whenever `mutate` does and emits a one-leg matrix with an empty list in
-  # every other case, because the `result` job fails a `skipped` job that no input switched off.
+  # (UAMS-Web/uams-ci-workflows#62), and a changed-files run's files where `mutate-shards` is not 1. With `mutate-shards`
+  # at 1, a changed-files run has one fixed plan, the one-leg matrix with an empty list, so no runner is started for it and
+  # `mutate` writes that plan itself (UAMS-Web/uams-ci-workflows#273).
   mutate-plan:
     name: Plan the mutation shards
-    if: inputs.mutate
+    if: inputs.mutate && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.mutate-shards != 1)
     # Legs: Linux only. It lists tracked files and splits them with git, awk and sort.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -420,14 +421,13 @@ jobs:
           echo "shards=$json" >> "$GITHUB_OUTPUT"
 
   # Produces one PHP coverage report of the whole suite for a scheduled or manually dispatched full pass, and has every
-  # `mutate` shard load it in place of running the suite itself (UAMS-Web/uams-ci-workflows#82). It runs whenever
-  # `mutate` does, because the `result` job fails a `skipped` job that no input switched off, and does its work only
-  # when `mutate-shared-coverage` is on and the event is a full pass; every other run passes through it in seconds
-  # and the shards run as before. Its setup repeats the `mutate` job's (checkout, the named checkouts, PHP, PCOV, WordPress), since
+  # `mutate` shard load it in place of running the suite itself (UAMS-Web/uams-ci-workflows#82). It runs only
+  # when `mutate-shared-coverage` is on and the event is a full pass; every other run starts no runner for it
+  # (UAMS-Web/uams-ci-workflows#273), its `shared` output is then empty, and the shards run as before. Its setup repeats the `mutate` job's (checkout, the named checkouts, PHP, PCOV, WordPress), since
   # the suite runs here exactly as it would in a shard.
   mutate-coverage:
     name: Coverage report for the mutation shards
-    if: inputs.mutate
+    if: inputs.mutate && inputs.mutate-shared-coverage && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     # Legs: Ubuntu only, whatever the caller passes, like the `mutate` job that loads its report.
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.mutate-coverage-timeout-minutes > 360 && 360 || inputs.mutate-coverage-timeout-minutes }}
@@ -627,7 +627,10 @@ jobs:
 
   mutate:
     name: Mutation score (${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'changed files' || 'full pass' }}, with PCOV) (${{ matrix.os }}${{ matrix.shard.of > 1 && format(', shard {0} of {1}', matrix.shard.n, matrix.shard.of) || '' }})
-    if: inputs.mutate
+    # Either job it needs may be skipped by its own `if:`, where there is nothing to plan or no report to share
+    # (UAMS-Web/uams-ci-workflows#273). Neither needs another job, so nothing else skips one, and a plan or a report that
+    # failed or was cancelled keeps this job from running and fails the call.
+    if: ${{ !cancelled() && inputs.mutate && (needs.mutate-plan.result == 'success' || needs.mutate-plan.result == 'skipped') && (needs.mutate-coverage.result == 'success' || needs.mutate-coverage.result == 'skipped') }}
     needs: [mutate-plan, mutate-coverage]
     # Under `mutate-advisory` a failing shard keeps its own failed check but leaves the call job `success`, which is
     # what a caller's aggregate job reads (UAMS-Web/uams-ci-workflows#87). Without it the input is false and a failure fails the call.
@@ -638,7 +641,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        shard: ${{ fromJSON(needs.mutate-plan.outputs.shards) }}
+        shard: ${{ fromJSON(needs.mutate-plan.result == 'skipped' && '[{"id":0,"n":1,"of":1,"paths":""}]' || needs.mutate-plan.outputs.shards) }}
     # `mutate-timeout-minutes` (default 45) for the changed files a pull request or a push selects, clamped to GitHub's
     # 360-minute maximum; a scheduled or manually dispatched run mutates everything and takes the longer
     # `mutate-full-timeout-minutes`. The event is the caller's.

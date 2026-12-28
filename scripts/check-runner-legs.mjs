@@ -10,6 +10,10 @@
 // tells the two apart (UAMS-Web/uams-ci-workflows#141): a check run concluded `skipped` never started,
 // whatever its name. Any other conclusion counts as a leg that ran.
 //
+// A job whose `if:` also reads the run's event (`changed-tests`, `mutate-plan` and `mutate-coverage`,
+// UAMS-Web/uams-ci-workflows#273) is expected only where that condition holds. `--run` reads the event from the run. A
+// `--names` file carries none, so there such a job may have run or have been skipped by its own `if:`.
+//
 // Usage:
 //   node scripts/check-runner-legs.mjs --workflow <ci.yml> --caller <caller workflow> --run <owner/repo> <run id>
 //   node scripts/check-runner-legs.mjs --workflow <ci.yml> --caller <caller workflow> --names <file>
@@ -84,6 +88,8 @@ export function parseWorkflow(text, readNested = null) {
         else if ((m = line.match(/^ {4}if:\s*(?:\$\{\{\s*)?(inputs\.[A-Za-z0-9_-]+(?:\s*\|\|\s*inputs\.[A-Za-z0-9_-]+)*)\s*(?:\}\})?\s*$/))) job.gates = [...m[1].matchAll(/inputs\.([A-Za-z0-9_-]+)/g)].map((g) => g[1])
         // A job that must outlive a skipped job it needs spells its gate after a status function (UAMS-Web/uams-ci-workflows#165)
         else if ((m = line.match(/^ {4}if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*inputs\.([A-Za-z0-9_-]+)\s*&&/))) job.gates = [m[1]]
+        // A gate that also reads the event keeps its whole expression, evaluated by `conditionHolds` (UAMS-Web/uams-ci-workflows#273)
+        else if ((m = line.match(/^ {4}if:\s*(inputs\.([A-Za-z0-9_-]+)\s*&&.*\bgithub\.event_name\b.*)$/))) { job.gates = [m[2]]; job.condition = m[1].trim() }
         else if ((m = line.match(/^ {4}runs-on:\s*(.*)$/))) job.runsOn = unquote(m[1])
         else if ((m = line.match(/^ {4}# Legs:\s*(.*)$/))) job.legs = m[1]
         else if ((m = line.match(/^ {4}uses:\s*(\.\/\S+)\s*$/))) job.uses = m[1]
@@ -171,16 +177,32 @@ function isTrue(value) {
 }
 
 /**
+ * Whether a job's `if:` expression holds for these inputs and this event. It reads `inputs.<name>`, `github.event_name`,
+ * `startsWith()`, single-quoted strings, numbers, `!`, `==`, `!=`, `&&`, `||` and parentheses, and throws on anything else,
+ * so a condition it cannot read stops the check instead of being guessed at.
+ */
+export function conditionHolds(condition, inputs, event) {
+    const allowed = /^(?:inputs\.[A-Za-z0-9_-]+|github\.event_name|startsWith|'[^']*'|\d+|==|!=|!|&&|\|\||[(),]|\s+)+$/
+    if (!allowed.test(condition)) throw new Error(`the condition uses something this check does not read: ${condition}`)
+    const value = (raw) => (/^(true|false)$/i.test(raw) ? isTrue(raw) : /^\d+$/.test(raw) ? Number(raw) : raw)
+    const js = condition.replace(/'[^']*'|inputs\.([A-Za-z0-9_-]+)|github\.event_name/g, (token, name) =>
+        token.startsWith("'") ? JSON.stringify(token.slice(1, -1)) : JSON.stringify(name ? value(String(inputs[name] ?? '')) : event))
+    const startsWith = (text, start) => String(text).toLowerCase().startsWith(String(start).toLowerCase())
+    return Boolean(new Function('startsWith', `return (${js})`)(startsWith))
+}
+
+/**
  * The runners a job should run on, or 'off' when its input switched it off. The expectation comes from the
  * classification alone, never from `runs-on`: a job classified for three runners whose `runs-on` was fixed to
- * one runner has lost two legs, and must be reported, not expected.
+ * one runner has lost two legs, and must be reported, not expected. With no `event`, a condition on it is not applied.
  */
-export function expectedRunners(job, inputs) {
+export function expectedRunners(job, inputs, event = null) {
     // A gate of `inputs.a || inputs.b` switches the job off only when every named input is false.
     // A called job is off as well when any call around it is.
     for (const group of [job.gates, ...(job.outerGates ?? [])]) {
         if (group.length && !group.some((g) => isTrue(inputs[g]))) return 'off'
     }
+    if (job.condition && event !== null && !conditionHolds(job.condition, inputs, event)) return 'off'
     const fixed = !/^\$\{\{\s*matrix\.os\s*\}\}$/.test(job.runsOn ?? '')
     if (job.classification === 'pinned') return ['ubuntu-latest']
     if (fixed) return job.classification === 'all' ? [...ALL_RUNNERS] : ['ubuntu-latest']
@@ -223,7 +245,7 @@ function asCheckRun(run) {
  * Returns { findings, report }: a finding per job that ran on fewer or more runners than expected,
  * and per check run under the caller job that no job in the workflow names.
  */
-export function compareLegs(workflow, callerInputs, checkRuns, callerJob = 'checks') {
+export function compareLegs(workflow, callerInputs, checkRuns, callerJob = 'checks', event = null) {
     const inputs = { ...workflow.defaults, ...callerInputs }
     const findings = []
     const report = []
@@ -232,6 +254,8 @@ export function compareLegs(workflow, callerInputs, checkRuns, callerJob = 'chec
     const patterns = jobs.map((j) => ({ job: j, ...namePattern(callerJob, j) }))
     const seen = new Map(jobs.map((j) => [j.id, []]))
     const prefix = `${callerJob} / `
+    // The jobs a skipped call left unstarted, whose own `if:` was therefore never read.
+    const skippedByCall = new Set()
     // The last check run read for a name wins, as `fetchCheckRunNames` keeps the newest of each name.
     const byName = new Map(checkRuns.map(asCheckRun).map((cr) => [cr.name, cr]))
     for (const { name, conclusion } of byName.values()) {
@@ -241,7 +265,10 @@ export function compareLegs(workflow, callerInputs, checkRuns, callerJob = 'chec
         const call = name.slice(prefix.length)
         const called = conclusion === 'skipped' || conclusion === null ? jobs.filter((j) => (j.calls ?? []).includes(call)) : []
         if (called.length) {
-            for (const j of called) seen.get(j.id).push(NOT_STARTED)
+            for (const j of called) {
+                seen.get(j.id).push(NOT_STARTED)
+                skippedByCall.add(j.id)
+            }
             continue
         }
         const hits = patterns.filter((p) => p.re.test(name))
@@ -256,13 +283,17 @@ export function compareLegs(workflow, callerInputs, checkRuns, callerJob = 'chec
         seen.get(job.id).push(runner)
     }
     for (const j of jobs) {
-        const want = expectedRunners(j, inputs)
+        const want = expectedRunners(j, inputs, event)
         const got = seen.get(j.id)
         const ran = got.filter((r) => r !== NOT_STARTED).sort()
         const notStarted = got.includes(NOT_STARTED)
+        if (want !== 'off' && j.condition && event === null && notStarted && ran.length === 0 && !skippedByCall.has(j.id)) {
+            report.push(`${j.id}: skipped by its own condition, which reads an event this list of names does not carry`)
+            continue
+        }
         if (want === 'off') {
-            report.push(`${j.id}: off by its input; ran on ${ran.length ? ran.join(', ') : 'none'}`)
-            if (ran.length) findings.push(`job \`${j.id}\` is switched off by \`${j.gates.join(' || ')}\` but ran on ${ran.join(', ')}`)
+            report.push(`${j.id}: off by its ${j.condition && j.gates.every((g) => isTrue(inputs[g])) ? 'condition' : 'input'}; ran on ${ran.length ? ran.join(', ') : 'none'}`)
+            if (ran.length) findings.push(`job \`${j.id}\` is switched off by \`${j.condition && j.gates.every((g) => isTrue(inputs[g])) ? j.condition : j.gates.join(' || ')}\` but ran on ${ran.join(', ')}`)
             continue
         }
         const expected = [...want].sort()
@@ -309,7 +340,7 @@ export async function fetchCheckRunNames(repo, runId, token = process.env.GITHUB
     }
     if (read !== total) throw new Error(`read ${read} check runs of the ${total} the API states for run ${runId}`)
     const runs = [...byName.values()].map((cr) => ({ name: cr.name, conclusion: cr.conclusion }))
-    return { names: runs.map((cr) => cr.name), runs, read, total, headSha: run.head_sha }
+    return { names: runs.map((cr) => cr.name), runs, read, total, headSha: run.head_sha, event: run.event }
 }
 
 /** Reads a `--names` file: one check run per line, as `<name>` or `<name>\t<conclusion>`. */
@@ -337,6 +368,7 @@ function parseArgs(argv) {
 
 async function main() {
     let args, workflow, callerInputs, runs
+    let event = null
     try {
         args = parseArgs(process.argv.slice(2))
         workflow = parseWorkflow(readFileSync(args.workflow, 'utf8'), nestedReader(join(dirname(args.workflow), '..', '..')))
@@ -349,7 +381,8 @@ async function main() {
         } else {
             const got = await fetchCheckRunNames(args.repo, args.runId)
             runs = got.runs
-            console.log(`Read ${got.read} of ${got.total} check runs from ${args.repo} run ${args.runId} (head ${got.headSha}).`)
+            event = got.event ?? null
+            console.log(`Read ${got.read} of ${got.total} check runs from ${args.repo} run ${args.runId} (head ${got.headSha}, event ${event ?? 'not stated'}).`)
         }
     } catch (e) {
         console.error(`::error::${e.message}`)
@@ -362,7 +395,7 @@ async function main() {
         console.error(`::error::No check run is named \`${args.callerJob} / ...\`, so nothing was compared`)
         process.exit(2)
     }
-    const { findings, report } = compareLegs(workflow, callerInputs, runs, args.callerJob)
+    const { findings, report } = compareLegs(workflow, callerInputs, runs, args.callerJob, event)
     for (const line of report) console.log(`  ${line}`)
     if (findings.length) {
         for (const f of findings) console.error(`::error::${f}`)

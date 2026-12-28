@@ -198,6 +198,16 @@ job `<id>` ran on <runners>, expected <runners> (<detail>)
 
 **Fix:** read the job's `# Legs:` line and the inputs passed. A job that did not start because one it needs failed is fixed by fixing that job. See [Choosing runners for each job](Choosing-runners-for-each-job.md).
 
+## A leg input names a job that is now a step
+
+```text
+all-platform-jobs or windows-jobs names no-emoji, which is now a step of the tracked-files job. Name tracked-files instead.
+```
+
+**Cause:** `synced-files`, `no-emoji`, `no-em-dashes` and `aggregate-needs` were jobs of their own through v0.39.7 and are steps of `tracked-files` after it, so naming one adds no runner.
+
+**Fix:** name `tracked-files` in the input, or remove the old name.
+
 ## The PHP installed is not the patch pinned
 
 ```

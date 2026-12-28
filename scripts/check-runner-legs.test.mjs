@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { parseWorkflow, parseCallerInputs, parseNamesFile, compareLegs, expectedRunners, nestedReader } from './check-runner-legs.mjs'
+import { parseWorkflow, parseCallerInputs, parseNamesFile, compareLegs, conditionHolds, expectedRunners, nestedReader } from './check-runner-legs.mjs'
 import { jobBlocks } from './php-pin.mjs'
 
 /** Each job of a workflow with an `os:` matrix, as [job id, the matrix value as written]. */
@@ -357,6 +357,45 @@ test('a check run with a call name and a conclusion other than skipped is report
     const on = { mutate: 'true' }
     const findings = liveFindings([...namesFor(on), { name: 'checks / Mutation', conclusion: 'failure' }], on)
     assert.deepEqual(findings, ['check run `checks / Mutation` matches no job in the workflow'])
+})
+
+// UAMS-Web/uams-ci-workflows#273: three jobs start only where their `if:` holds for the event as well as the inputs.
+const CONDITIONAL = {
+    'changed-tests': 'checks / Changed tests against base (${{ matrix.os }})',
+    'mutate-plan': 'checks / Mutation / Plan the mutation shards',
+    'mutate-coverage': 'checks / Mutation / Coverage report for the mutation shards',
+}
+const skipIn = (names, ids) => names.map((n) => {
+    const id = ids.find((i) => n === CONDITIONAL[i].replace('${{ matrix.os }}', 'ubuntu-latest'))
+    return id ? { name: CONDITIONAL[id], conclusion: 'skipped' } : { name: n, conclusion: 'success' }
+})
+const eventFindings = (runs, inputs, event) => compareLegs(live, inputs, runs, 'checks', event).findings
+
+test('a job skipped by a condition on the event is expected off for that event and no other', () => {
+    const names = namesFor({})
+    assert.deepEqual(eventFindings(skipIn(names, Object.keys(CONDITIONAL)), {}, 'push'), [])
+    const pullRequest = eventFindings(skipIn(names, Object.keys(CONDITIONAL)), {}, 'pull_request')
+    assert.equal(pullRequest.length, 1, pullRequest.join('\n'))
+    assert.match(pullRequest[0], /job `changed-tests` ran on no runner, expected ubuntu-latest/)
+    const schedule = eventFindings(skipIn(names, Object.keys(CONDITIONAL)), { 'mutate-shared-coverage': 'true' }, 'schedule')
+    assert.deepEqual(schedule.map((f) => f.match(/^job `([^`]+)`/)[1]).sort(), ['mutate-coverage', 'mutate-plan'])
+})
+
+test('a conditional job that ran where its condition is false fails, naming the condition', () => {
+    const findings = eventFindings(skipIn(namesFor({}), ['changed-tests', 'mutate-coverage']), {}, 'push')
+    assert.equal(findings.length, 1, findings.join('\n'))
+    assert.match(findings[0], /job `mutate-plan` is switched off by `inputs\.mutate && .*mutate-shards != 1\)` but ran on ubuntu-latest/)
+})
+
+test('with no event known, a conditional job may have run or have skipped itself', () => {
+    const names = namesFor({})
+    assert.deepEqual(eventFindings(names, {}, null), [])
+    assert.deepEqual(eventFindings(skipIn(names, Object.keys(CONDITIONAL)), {}, null), [])
+})
+
+test('conditionHolds refuses an expression it does not read', () => {
+    assert.throws(() => conditionHolds("inputs.mutate && contains(github.event_name, 'x')", {}, 'push'), /does not read/)
+    assert.throws(() => conditionHolds('inputs.mutate && github.actor', {}, 'push'), /does not read/)
 })
 
 // Two levels of calls, read through an in-memory reader: `Outer` (gate `b`) calls b.yml, whose `Inner` (gate `c`) calls
