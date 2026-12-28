@@ -277,10 +277,10 @@ test('ci.yml carries the three inputs, off or defaulted so a caller that sets no
     assert.match(ci, /\n {6}js-mutation-timeout-minutes:\n {8}description: [^\n]+\n {8}type: number\n {8}default: 45\n/)
 })
 
-test('ci.yml runs the job only on the input, after pint, on Linux unless a caller names it', () => {
+test('ci.yml runs the job only on the input, without waiting for another job, on Linux unless a caller names it', () => {
     assert.ok(jobText.length > 100, 'the js-mutation job was not found')
-    assert.match(jobText, /if: \$\{\{ !cancelled\(\) && inputs\.js-mutation && \(needs\.pint\.result == 'success' \|\| !inputs\.php-checks\) \}\}/)
-    assert.match(jobText, /needs: \[pint\]/)
+    assert.match(jobText, /^ {4}if: inputs\.js-mutation$/m)
+    assert.doesNotMatch(jobText, /^ {4}needs:/m)
     assert.match(jobText, /\|\| '\["ubuntu-latest"\]'\) \}\}/)
 })
 

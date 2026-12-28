@@ -55,7 +55,7 @@ name: CI chain
 # UAMS-Web/uams-claude-skills#478 (see the code-quality skill).
 #
 # `browser-tests` is one more optional job, off unless the caller sets `browser-tests: true` (UAMS-Web/uams-claude-skills#1303). It
-# runs after `pint` like `vite-build`, installs Chromium for Playwright on a Linux runner, and runs `browser-tests-command` (default
+# installs Chromium for Playwright on a Linux runner, and runs `browser-tests-command` (default
 # `npm run test:browser`), which starts whatever server its tests need. A failing command fails the chain only for a caller that
 # turned the job on; for any other the job is skipped, which `result` accepts.
 #
@@ -74,7 +74,7 @@ name: CI chain
 # push changes, or every one of them on any other event. The caller keeps its own `stryker.config.*` and installs StrykerJS as dev
 # dependencies. The job plans the files and checks the JSON report with the `js-mutate` action of UAMS-Web/uams-ci-workflows
 # (UAMS-Web/uams-ci-workflows#216), and fails on a survivor, an uncovered mutant, or an annotation (`// Stryker disable next-line <mutator>: <reason>`)
-# with no reason or one that ignores too many mutants on a line. It runs after `pint` like `vitest`, on a Linux runner.
+# with no reason or one that ignores too many mutants on a line. It runs on a Linux runner.
 #
 # Three more optional jobs serve a WordPress plugin (UAMS-Web/uams-claude-skills#607): `floor-lint` (inputs
 # `floor-lint-php` and `floor-lint-command`), `download-archive` (`download-archive-command`) and `phpcs`
@@ -670,7 +670,6 @@ jobs:
   pint:
     name: Pint (${{ matrix.os }})
     if: inputs.php-checks
-    needs: [composer-validate]
     # Legs: Linux only. Pint formats PHP source and reads the same rules on any platform.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -723,7 +722,6 @@ jobs:
   rector:
     name: Rector (${{ matrix.os }})
     if: inputs.php-checks
-    needs: [pint]
     # Legs: Linux only. Rector reads PHP source and its own config; the result does not depend on the platform.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -776,7 +774,6 @@ jobs:
   phpstan:
     name: PHPStan (${{ matrix.os }})
     if: inputs.php-checks
-    needs: [pint]
     # Legs: Linux only. PHPStan analyses PHP source; the result does not depend on the platform.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -869,7 +866,6 @@ jobs:
   pest:
     name: Pest (${{ matrix.os }})
     if: inputs.pest
-    needs: [rector, phpstan]
     # Legs: all three. The suite is what runs on the platforms the code ships to: paths, command-line length, BSD tools, case-insensitive file systems.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1030,7 +1026,6 @@ jobs:
   encoding-guard:
     name: Encoding guard (${{ matrix.os }})
     if: inputs.encoding-guard
-    needs: [pint]
     # Legs: Linux only. Seeded fault failed on all three platforms and the control passed on all three (UAMS-Web/uams-claude-skills#478), so one platform sees what three do.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1096,9 +1091,7 @@ jobs:
 
   vitest:
     name: JS unit tests (${{ matrix.os }})
-    # `pint` is skipped with `php-checks: false`, which would skip this job too without a status function (UAMS-Web/uams-ci-workflows#165).
-    if: ${{ !cancelled() && inputs.vitest && (needs.pint.result == 'success' || !inputs.php-checks) }}
-    needs: [pint]
+    if: inputs.vitest
     # Legs: all three. Evidence (UAMS-Web/uams-claude-skills#478): the suite is platform-gated, Windows skips 10 tests and the others 5, so the job runs different tests per platform. Suites can fork real git and Node processes, and durations differ by machine.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1134,9 +1127,7 @@ jobs:
 
   vite-build:
     name: Vite build (${{ matrix.os }})
-    # `pint` is skipped with `php-checks: false`, which would skip this job too without a status function (UAMS-Web/uams-ci-workflows#165).
-    if: ${{ !cancelled() && inputs.vite-build && (needs.pint.result == 'success' || !inputs.php-checks) }}
-    needs: [pint]
+    if: inputs.vite-build
     # Legs: Linux only. Seeded fault failed on all three platforms and the control passed on all three (UAMS-Web/uams-claude-skills#478), so one platform sees what three do.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1213,9 +1204,7 @@ jobs:
 
   browser-tests:
     name: Browser tests (${{ matrix.os }})
-    # `pint` is skipped with `php-checks: false`, which would skip this job too without a status function (UAMS-Web/uams-ci-workflows#165).
-    if: ${{ !cancelled() && inputs.browser-tests && (needs.pint.result == 'success' || !inputs.php-checks) }}
-    needs: [pint]
+    if: inputs.browser-tests
     # Legs: Linux only. The job installs Chromium and its system libraries with the package manager of a Linux runner, and one platform shows what the caller's interface does in a browser.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1311,7 +1300,6 @@ jobs:
   compatibility-highest:
     name: Compatibility highest statamic/cms (${{ matrix.os }})
     if: inputs.compatibility-highest
-    needs: [rector, phpstan]
     # Under `compatibility-highest-advisory` a failing leg reads `success` to `result` and to a caller's job that calls this workflow (UAMS-Web/uams-claude-skills#1339), as `mutate-advisory` does for a failing shard.
     continue-on-error: ${{ inputs.compatibility-highest-advisory }}
     # Legs: Linux only. The guard step reads `composer.json` and `patches.json` with `php -r`, and the job answers one question about the newest release, which one platform settles.
@@ -1395,9 +1383,7 @@ jobs:
 
   js-mutation:
     name: JavaScript mutation (${{ matrix.os }})
-    # `pint` is skipped with `php-checks: false`, which would skip this job too without a status function (UAMS-Web/uams-ci-workflows#165).
-    if: ${{ !cancelled() && inputs.js-mutation && (needs.pint.result == 'success' || !inputs.php-checks) }}
-    needs: [pint]
+    if: inputs.js-mutation
     # Legs: Linux only. The job answers one question about the caller's JavaScript, which one platform settles, and a mutation run costs a multiple of a test run on every leg.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1586,7 +1572,6 @@ jobs:
   phpcs:
     name: phpcs (WordPress security sniffs) (${{ matrix.os }})
     if: inputs.phpcs
-    needs: [composer-validate]
     # Legs: Linux only. Decided on UAMS-Web/uams-claude-skills#607 from what the job reads, not from a seeded fault: phpcs reads PHP source and its own ruleset, the same files the same way on any platform. A caller that wants more names it in `all-platform-jobs`.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1788,7 +1773,6 @@ jobs:
     # #273) and `result` accepts the skip for the same condition. The test matches the script's own: an event whose name
     # starts with `pull_request`.
     if: inputs.changed-tests && startsWith(github.event_name, 'pull_request')
-    needs: [composer-validate]
     # Legs: Linux only. Decided on UAMS-Web/uams-claude-skills#876 from what the job reads, not from a seeded fault: the script diffs with git and runs the changed Pest files once, and its report is the same on any platform. A caller that wants more names it in `all-platform-jobs`.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -2002,7 +1986,6 @@ jobs:
   integration:
     name: Integration (${{ matrix.os }})
     if: inputs.integration
-    needs: [rector, phpstan]
     # Legs: Linux only. The `wordpress-integration` action starts a database container, which it does on Linux alone.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -2067,7 +2050,6 @@ jobs:
   integration-floor:
     name: Integration floor (${{ matrix.os }})
     if: inputs.integration
-    needs: [rector, phpstan]
     # Legs: Linux only. The `wordpress-integration` action starts a database container, which it does on Linux alone.
     runs-on: ${{ matrix.os }}
     strategy:

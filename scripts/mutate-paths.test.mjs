@@ -50,4 +50,6 @@ test('the step reads the input on every event, before the files are selected', (
     const at = job.indexOf(`- name: ${NAME}`)
     assert.doesNotMatch(job.slice(at, job.indexOf('run: |', at)), /^ {8}if:/m)
     assert.ok(job.indexOf('uses: actions/checkout@') < at && at < job.indexOf('- name: Select the files to mutate'))
+    // The job's clock starts first, so the time of this step counts against the job limit.
+    assert.ok(job.indexOf('- name: Record when the job started') < at);
 })
