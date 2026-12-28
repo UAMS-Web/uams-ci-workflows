@@ -494,6 +494,10 @@ on:
         description: The test directories the changed-tests job compares, space-separated and relative to the repository root, with no spaces inside a path. Each becomes a `--tests` argument of the script. Name only directories whose tests run without a host application, such as `tests/Unit tests/Integration`. A directory the repository does not have selects no file, so the job reports nothing to compare and succeeds.
         type: string
         default: tests/Unit
+      changed-tests-exclude:
+        description: Directories the changed-tests job leaves out, space-separated and relative to the repository root, with no spaces inside a path (UAMS-Web/uams-claude-skills#1394). Each becomes an `--exclude` argument of the script, for a suite the root Pest cannot load that sits below a compared directory, such as `tests/Integration` where `changed-tests-paths` is `tests`. The report names each changed test file left out. Needs a `pest-testing` skill whose changed-tests-against-base.mjs has the option; an older copy fails the job.
+        type: string
+        default: ''
       spell:
         description: Run the spell job, which checks spelling with the caller's own cspell and its `cspell.json` and word lists (UAMS-Web/uams-ci-workflows#222). On a pull request it checks only the changed files whose names end in md, php, js, mjs, ts, vue, yml or yaml, and passes with a notice when none changed or `cspell.json` excludes every one; on any other event it runs spell-command, the whole-tree check. It installs with `npm ci`, so cspell must be in the caller's `package-lock.json`, and it fails when cspell is not installed. Needs no PHP. Off by default; a caller that leaves it off sees no new job.
         type: boolean
@@ -567,8 +571,8 @@ jobs:
       # Fails when composer.json and composer.lock have drifted apart.
       - run: composer validate --no-check-publish --no-check-all
 
-  # Five checks that read tracked files with Node and nothing else, in one job, because each took three to ten seconds of a
-  # runner of its own (UAMS-Web/uams-ci-workflows#273). Each check is a named step that runs whether or not an earlier one
+  # Six checks that read tracked files with Node and nothing else, in one job. They were four jobs, each three to ten seconds
+  # on a runner of its own (UAMS-Web/uams-ci-workflows#273). Each check is a named step that runs whether or not an earlier one
   # failed, so one run reports every fault and each check's result is read from its own step. A check that could not
   # start, because the checkout or the Node setup failed, is skipped, and that failure fails the job.
   tracked-files:
@@ -1832,12 +1836,14 @@ jobs:
       - name: Changed tests against base
         env:
           TEST_PATHS: ${{ inputs.changed-tests-paths }}
+          EXCLUDED_PATHS: ${{ inputs.changed-tests-exclude }}
         run: |
           # Globbing is off so a path is never expanded against the checkout.
           set -f
           args=()
           for p in $TEST_PATHS; do args+=(--tests "$p"); done
           if [ ${#args[@]} -eq 0 ]; then echo "::error::changed-tests is on but changed-tests-paths is empty"; exit 1; fi
+          for p in $EXCLUDED_PATHS; do args+=(--exclude "$p"); done
           node .claude/skills/pest-testing/scripts/changed-tests-against-base.mjs "${args[@]}"
 
   spell:
