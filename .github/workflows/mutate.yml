@@ -18,7 +18,7 @@ on:
         type: string
         default: ''
       linux-only:
-        description: Run every job on ubuntu-latest only, except the jobs named in all-platform-jobs or windows-jobs. Pass false to run each job on the runners its classification names.
+        description: Run every job on ubuntu-latest only, except the jobs named in all-platform-jobs or windows-jobs. Pass false to run each job on the runners its classification names. Every job here is classified Linux only, so it changes none of them; the calling ci.yml passes it on, so it stays declared.
         type: boolean
         default: true
       mutate:
@@ -137,10 +137,7 @@ jobs:
   mutate-ignore:
     name: Mutation annotations (none inert) (${{ matrix.os }})
     if: inputs.mutate || inputs.mutate-ignore
-    # Legs: Linux only. Decided on UAMS-Web/uams-claude-skills#1387: only `pest`, `vitest` and `mutation-smoke` run on all
-    # three (UAMS-Web/uams-ci-workflows#266). On Windows the check also refuses a marker at the end of a code line, which the
-    # plugin does not apply there when the file has LF line endings. The chain's `mutate` job runs on Ubuntu, where such a
-    # marker applies, so that finding matters only to a mutation run on Windows; a caller that wants it names this job in `windows-jobs`.
+    # Legs: Linux only (UAMS-Web/uams-ci-workflows#266). The mutate job runs on Linux, so the Linux answer is the one that counts. On Windows the check also refuses a marker at the end of a code line in a file with LF line endings, because the plugin does not apply one there. A caller that runs mutations on Windows names it in `windows-jobs`.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
