@@ -656,6 +656,10 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: ${{ inputs.mutate-submodules == '' }}
+      # The start of the job's clock, taken after the checkout and read by `Set the time limit of the mutation run`
+      # to work out how much of the job's timeout is left when the run begins (UAMS-Web/uams-ci-workflows#151).
+      - name: Record when the job started
+        run: date +%s > "$RUNNER_TEMP/job-start.txt"
       # A misspelled path, or one whose file was renamed, selects nothing on every pull request, which reads as a change with
       # no PHP (UAMS-Web/uams-ci-workflows#280). Each entry is checked, as git reads it, on every event. An exclusion may
       # match nothing.
@@ -674,10 +678,6 @@ jobs:
             fi
           done
           exit "$failed"
-      # The start of the job's clock, taken after the checkout and read by `Set the time limit of the mutation run`
-      # to work out how much of the job's timeout is left when the run begins (UAMS-Web/uams-ci-workflows#151).
-      - name: Record when the job started
-        run: date +%s > "$RUNNER_TEMP/job-start.txt"
       # Only the submodules the caller names (UAMS-Web/uams-ci-workflows#68): a caller's tests can need a content
       # submodule while a large asset submodule beside it is not needed. The token reaches git through GIT_CONFIG_*
       # variables of this step alone, so it is never written to disk, and the caller's scripts, Pest and the mutants
