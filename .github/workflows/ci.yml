@@ -254,6 +254,10 @@ on:
         description: The timeout, in minutes, of the mutate job on a pull request or a push, which mutates the whole of every changed PHP file (UAMS-Web/uams-ci-workflows#59). A change to a large file, such as one of about 3,800 mutants, needs more than the default. A value above 360, the longest job GitHub runs, is clamped to 360. A scheduled or manually dispatched run takes mutate-full-timeout-minutes instead.
         type: number
         default: 45
+      mutate-timeout-multiplier:
+        description: Multiplies the time limit of every mutant, for a runner slower under load than the one the suite was timed on, as a number from 1 to 100. The mutate job hands it to the plugin as PEST_MUTATE_TIMEOUT_MULTIPLIER, which uams-web/patches-pest-plugin-mutate reads from v1.8.0; an older patches package ignores it. Empty, the default, leaves the limit as it is.
+        type: string
+        default: ''
       mutate-php-ini-values:
         description: PHP ini settings for the mutation jobs, in the form setup-php's ini-values input takes, such as zend.assertions=1, pcre.jit=0 (UAMS-Web/uams-ci-workflows#123). The Load PCOV step of mutate-coverage and of each mutate shard writes them to php.ini, which every later PHP process in that job reads, so the parallel workers and the mutant processes get them too. Each job prints the value PHP reports for every setting named. The default, empty, sets nothing. It reaches no other job.
         type: string
@@ -858,6 +862,7 @@ jobs:
       mutate-submodules: ${{ inputs.mutate-submodules }}
       mutate-submodules-recursive: ${{ inputs.mutate-submodules-recursive }}
       mutate-timeout-minutes: ${{ inputs.mutate-timeout-minutes }}
+      mutate-timeout-multiplier: ${{ inputs.mutate-timeout-multiplier }}
       mutate-wordpress: ${{ inputs.mutate-wordpress }}
       mutate-wordpress-database-image: ${{ inputs.mutate-wordpress-database-image }}
       mutate-wordpress-env: ${{ inputs.mutate-wordpress-env }}

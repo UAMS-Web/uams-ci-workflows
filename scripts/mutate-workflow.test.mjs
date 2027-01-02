@@ -159,3 +159,14 @@ test('both PCOV checks print the value PHP reports for each setting, and nothing
         assert.ok(!empty.stdout.includes('asked:'), empty.stdout)
     }
 })
+
+// `mutate-timeout-multiplier` (UAMS-Web/uams-ci-workflows#309): only the step that runs the mutants hands it to the plugin.
+test('mutate-timeout-multiplier is a string that defaults to empty, passed to the mutation step', () => {
+    assert.deepEqual(inner['mutate-timeout-multiplier'], outer['mutate-timeout-multiplier'])
+    assert.equal(inner['mutate-timeout-multiplier'].type, 'string')
+    assert.equal(inner['mutate-timeout-multiplier'].default, '')
+    const step = mutate.slice(mutate.indexOf('- name: Run mutation testing'))
+    assert.match(step.slice(0, step.indexOf('        run: |')), /\n {10}PEST_MUTATE_TIMEOUT_MULTIPLIER: \$\{\{ inputs\.mutate-timeout-multiplier \}\}\n/)
+    const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+    assert.match(ci, /\n {6}mutate-timeout-multiplier: \$\{\{ inputs\.mutate-timeout-multiplier \}\}\r?\n/)
+})
