@@ -384,6 +384,7 @@ const fallbacks = [
     ['an unreadable base report', { cached: '<?php return 1;' }, /The base report could not be read/],
     ['a test class with no file', { cached: gone }, /names a test class with no file/],
     ['no test for the changed file', { cached: report({}, []) }, /No test file ran a changed file/],
+    ['no test left to run in the chosen files', { command: "printf '\\n   \\033[44m INFO \\033[0m No tests found.\\n'; false &&" }, /found no test to run/],
     ['an unreadable new report', { fresh: '<?php return 1;' }, /new coverage report could not be read/],
     ['no PHPUnit configuration', { change: (dir, git) => (editAlpha(dir), git('rm', '-q', 'phpunit.xml')) }, /no phpunit\.xml/],
 ]
@@ -432,6 +433,12 @@ for (const [name, command, why] of broken) {
         assert.equal(off.summary, '')
     })
 }
+
+test('the command gets a console wide enough not to cut test names short', () => {
+    const r = run({ change: editAlpha, paths: 'app/Alpha.php', command: 'echo "columns=$COLUMNS"; bash ../record.sh' })
+    assert.equal(r.status, 0, r.out)
+    assert.match(r.out, /^columns=500$/m)
+})
 
 test('with the input on, the covered file of two is mutated and the other is reported', () => {
     const options = { change: both, paths: 'app/Alpha.php,app/Beta.php', fresh: report({ 'Alpha.php': [[0]], 'Beta.php': [[]] }, ids) }
