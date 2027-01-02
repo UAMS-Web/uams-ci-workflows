@@ -34,7 +34,7 @@ on:
         type: string
         default: ''
       mutate-changed-report-uncovered:
-        description: With mutate-changed-coverage-command set, a changed-files run that would have run the whole suite for its coverage does not run it (UAMS-Web/uams-ci-workflows#196). The changed files with no tests to run are not mutated, and the job lists each in its summary and in a warning, with the reason, and passes; a changed file the chosen tests do reach is still mutated. It does nothing while mutate-changed-coverage-command is empty. The default, false, runs the whole suite as before.
+        description: With mutate-changed-coverage-command set, a changed-files run that would have run the whole suite for its coverage does not run it (UAMS-Web/uams-ci-workflows#196). The changed files with no tests to run are not mutated, and the job lists each in its summary and in a warning, with the reason, and passes; a changed file the chosen tests do reach is still mutated. Chosen tests that fail, or a command that runs out of time, are different (a command that reports no test to run is not a failure). For those the job fails, and its error says that nothing was mutated and names the changed files and any failing test it printed (UAMS-Web/uams-ci-workflows#307); mutate-advisory keeps that failure from gating the result job. It does nothing while mutate-changed-coverage-command is empty. The default, false, runs the whole suite as before.
         type: boolean
         default: false
       mutate-coverage-command:
@@ -936,6 +936,26 @@ jobs:
               printf '\n'
             } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
           }
+          # The chosen tests could not be run to the end, so the run was meant to happen and could not: with the input on
+          # the step fails (UAMS-Web/uams-ci-workflows#307). $1 is what the command did. Pest prints one `FAILED` line a
+          # failing test, and `none-left` keeps the later steps from reading a mutation run that never started.
+          broke() {
+            local files tests why
+            files=$(tr ',' ' ' <<< "$PATHS")
+            tests=$(sed "s/$(printf '\033')\[[0-9;]*m//g" "$work/command.log" | sed -n 's/^[[:space:]]*FAILED[[:space:]]\{1,\}//p' | tr -d '\r' | sed 's/[[:space:]]\{1,\}/ /g; s/ $//' | awk '!seen[$0]++')
+            why="$1, so nothing was mutated: $files"
+            if [ -n "$tests" ]; then why="$why. Failing: $(head -n 5 <<< "$tests" | paste -sd ';' -)"; fi
+            why="${why//%/%25}"
+            echo "::error title=Nothing was mutated::$why"
+            {
+              printf '### Nothing was mutated (leg %s of %s)\n\n%s. No mutation result covers:\n\n' "$((SHARD_ID + 1))" "$SHARD_OF" "$1"
+              tr ',' '\n' <<< "$PATHS" | sed 's/.*/- `&`/'
+              if [ -n "$tests" ]; then printf '\nFailing:\n\n'; sed 's/.*/- `&`/' <<< "$tests"; fi
+              printf '\n'
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+            echo "none-left=true" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
           # Ends the step, and so the mutation run, where the whole suite would otherwise start
           stop() {
             if [ "$REPORT_UNCOVERED" != "true" ]; then return 0; fi
@@ -1164,18 +1184,28 @@ jobs:
           left=$(( JOB_MINUTES - ( started - $(cat "$RUNNER_TEMP/job-start.txt") ) / 60 - 5 ))
           if [ "$left" -lt 1 ]; then left=1; fi
           # A subset can fail where the whole suite passes, such as on a helper a file left out declares
-          ran=0
-          timeout "${left}m" bash -eo pipefail -c "$COMMAND \"\$@\"" mutate-coverage "--configuration=$config" || ran=$?
+          # The output is kept so a failing test can be named; `tee` must not stand in for the command's status. The wide
+          # console keeps Pest from cutting those names short.
+          set +e
+          COLUMNS="${COLUMNS:-500}" timeout "${left}m" bash -eo pipefail -c "$COMMAND \"\$@\"" mutate-coverage "--configuration=$config" 2>&1 | tee "$work/command.log"
+          ran=${PIPESTATUS[0]}
+          set -e
           if [ "$ran" -ne 0 ]; then
             # 126 and 127 are a command that cannot start, which no file left out would explain
             if [ "$REPORT_UNCOVERED" = "true" ] && { [ "$ran" -eq 126 ] || [ "$ran" -eq 127 ]; }; then
               echo "::error::mutate-changed-coverage-command could not be run (exit $ran). Check the command."
               exit 1
             fi
-            if [ "$ran" -eq 124 ]; then
-              stop "mutate-changed-coverage-command ran out of time on the chosen tests"
+            if [ "$REPORT_UNCOVERED" = "true" ]; then
+              # Pest exits 1 where nothing is left to run, such as when every chosen test is in an excluded group: no
+              # test failed, so the files are left out as files with no test are
+              plain=$(sed "s/$(printf '\033')\[[0-9;]*m//g" "$work/command.log")
+              if [ "$ran" -ne 124 ] && grep -qE '^[[:space:]]*(INFO[[:space:]]+No tests found\.|No tests executed!)' <<< "$plain" && ! grep -q 'FAILED' <<< "$plain"; then
+                stop "mutate-changed-coverage-command found no test to run in the chosen files"
+              fi
+              if [ "$ran" -eq 124 ]; then broke "mutate-changed-coverage-command ran out of time on the chosen tests"; fi
+              broke "mutate-changed-coverage-command failed on the chosen tests"
             fi
-            stop "mutate-changed-coverage-command failed on the chosen tests"
             echo "::warning::mutate-changed-coverage-command failed on the chosen tests, so $own."
             exit 0
           fi
