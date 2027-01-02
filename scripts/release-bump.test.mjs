@@ -709,7 +709,7 @@ test('a refused or failed pull request closes nothing (#298)', async () => {
     const other = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.1.0'])
     const cms = (v, version) => pkgs([PKG, v, { 'statamic/cms': '^6.43.2' }], ['statamic/cms', version])
     for (const over of [{ fail: 'curl error 28: Operation timed out' }, { lockAfter: stuck }, { lockAfter: other }, { lock: cms('0.4.1', '6.43.2'), lockAfter: cms('0.4.2', '6.45.0') }]) {
-        const { result, api } = await applyOver({ issues: [oldIssue(3, 'v0.4.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] } }, over)
+        const { result, api } = await applyOver({ issues: [oldIssue(3, 'v0.4.0'), oldIssue(5, 'v0.3.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] } }, over)
         assert.equal(result.outcome, 'issue-only')
         assert.deepEqual(closed(api), [])
     }
