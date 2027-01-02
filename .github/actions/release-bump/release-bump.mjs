@@ -2,7 +2,8 @@
 // package publishes a release, `plan` waits for the version to reach Packagist, finds every non-archived repository that
 // requires the package, and decides what each one needs. `apply` runs in one consumer's checkout: it rewrites the
 // constraint, runs `composer update <package>` for that package alone, checks that the lock moved only that package and
-// its own dependencies, then files the issue and opens the pull request.
+// its own dependencies, then files the issue and opens the pull request. Either mode then closes the workflow's own open
+// issue and pull request for an earlier release of the package in that consumer.
 //
 // A consumer that cannot be moved safely gets an issue that says why and no pull request. Nothing here merges.
 // No dependencies: Node's own `fetch` and `child_process`.
@@ -152,6 +153,53 @@ export function lockChanges(before, after, pkg) {
     return { changed, unexpected: changed.filter((c) => !allowed.has(c.name)) }
 }
 
+/** A package whose release is moved by rebuilding `patches.lock.json`, by its name. */
+const isPatchesPackage = (name) => (name.split('/')[1] ?? '').startsWith('patches-')
+
+const UNREADABLE_PATCHES = '`patches.lock.json` could not be read, so what the update would do to it is not known'
+
+/**
+ * Why the update from `before` to `after` may change the consumer's `patches.lock.json`, or null. It may when a package
+ * the update moves is patched, supplies a listed patch, declares patches of its own, or is a `patches-*` package.
+ * A file this cannot read is a reason too.
+ */
+export function patchesReason(text, before, after, changed) {
+    let patches
+    try {
+        patches = JSON.parse(text)?.patches
+    } catch {
+        return UNREADABLE_PATCHES
+    }
+    // `composer-patches` writes an empty list as `[]` and a filled one as an object keyed by the patched package.
+    if (!patches || typeof patches !== 'object' || (Array.isArray(patches) && patches.length > 0)) return UNREADABLE_PATCHES
+    const entries = Object.values(patches).flat()
+    if (entries.some((e) => typeof e?.url !== 'string')) return UNREADABLE_PATCHES
+
+    const was = lockPackages(before)
+    const now = lockPackages(after)
+    const declares = (name) => [was.get(name), now.get(name)].some((p) => Object.keys(p?.extra?.patches ?? {}).length > 0)
+    const supplies = (name) => {
+        const path = new RegExp(`(^|/)${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`)
+        return entries.some((e) => path.test(e.url))
+    }
+    const affected = changed.map((c) => c.name).filter((name) => Object.hasOwn(patches, name) || isPatchesPackage(name) || declares(name) || supplies(name))
+    if (affected.length === 0) return null
+    return `the update moves ${affected.map((n) => `\`${n}\``).join(', ')}, which is patched or supplies patches, so \`patches.lock.json\` may need rebuilding, which this workflow does not do`
+}
+
+/**
+ * Why a `statamic/cms` move rules out a pull request, or null. A rule in the consumer's `composer.json` is already
+ * enforced by Composer; without one, only a patch release may come along.
+ */
+export function statamicReason(changed) {
+    const cms = changed.find((c) => c.name === 'statamic/cms')
+    if (!cms) return null
+    const from = parseVersion(cms.from ?? '')
+    const to = parseVersion(cms.to ?? '')
+    if (from && to && from[0] === to[0] && from[1] === to[1]) return null
+    return `the update would also move \`statamic/cms\` from ${cms.from ?? 'not installed'} to ${cms.to ?? 'removed'}, and only a patch release of it may come along with another package`
+}
+
 // ---------------------------------------------------------------- text of the issue and the pull request
 
 const cleanVersion = (tag) => formatVersion(parseVersion(tag))
@@ -290,10 +338,10 @@ async function readComposer(api, repo) {
 }
 
 const NO_LOCK = 'the repository has no `composer.lock` to move'
-const PATCHES_LOCK = 'it uses `cweagans/composer-patches` and `patches.lock.json` may need relocking, which this workflow does not do'
+const PATCHES_PACKAGE = 'it is a patches package, whose move means rebuilding `patches.lock.json` and applying the patches, which this workflow does not do'
 
-/** Why the files at a repository's root rule out a pull request, or null. `has` answers for one file name. */
-const fileReason = (has) => (!has('composer.lock') ? NO_LOCK : has('patches.lock.json') ? PATCHES_LOCK : null)
+/** Why the package or the files at a repository's root rule out a pull request, or null. `has` answers for one file name. */
+const fileReason = (has, pkg) => (!has('composer.lock') ? NO_LOCK : isPatchesPackage(pkg) ? PATCHES_PACKAGE : null)
 
 /** The names of the files at the root of a repository's default branch. */
 async function rootFiles(api, repo) {
@@ -302,16 +350,176 @@ async function rootFiles(api, repo) {
     return new Set(entries.map((e) => e.name))
 }
 
-/** An open pull request or a branch for this version, or an open issue with the title. */
-async function existing(api, repo, pkg, tag) {
+/** An open pull request or a branch for this version, or an open issue with the title that the App opened. */
+async function existing(api, repo, pkg, tag, botLogin) {
     const branch = branchName(pkg, tag)
     const ref = await api.request('GET', `/repos/${repo}/git/ref/heads/${branch}`)
     const org = repo.split('/')[0]
     const prs = await api.get(`/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${org}:${branch}`)}&per_page=100`)
     const title = issueTitle(pkg, tag)
-    const issues = (await api.list(`/repos/${repo}/issues?state=open`)).filter((i) => !i.pull_request && i.title === title)
+    const issues = (await api.list(`/repos/${repo}/issues?state=open`)).filter((i) => !i.pull_request && i.title === title && (!botLogin || i.user?.login === botLogin))
     return { branch: ref.status === 200, pullRequest: (prs ?? [])[0] ?? null, issue: issues[0] ?? null }
 }
+
+// ---------------------------------------------------------------- earlier releases
+
+/**
+ * The App's own open issues and pull requests in `repo` that move `o.pkg`, each with the version it moves to. Without
+ * the App's login nothing can be told apart from a person's, so there are none.
+ */
+async function openBumps(api, repo, o) {
+    if (!o.botLogin) return { issues: [], pulls: [] }
+    const prefix = `Move \`${o.pkg}\` to `
+    const branch = `bump/${o.pkg}-`
+    const mine = (item) => item.user?.login === o.botLogin
+    const versioned = (items, start, read) => items.flatMap((item) => {
+        const text = read(item)
+        const version = text?.startsWith(start) ? parseVersion(text.slice(start.length)) : null
+        return version === null ? [] : [{ ...item, version }]
+    })
+    const issues = versioned((await api.list(`/repos/${repo}/issues?state=open`)).filter((i) => !i.pull_request && mine(i)), prefix, (i) => i.title)
+    const pulls = versioned((await api.list(`/repos/${repo}/pulls?state=open`)).filter((p) => mine(p) && p.head?.repo?.full_name === repo), branch, (p) => p.head?.ref)
+    return { issues, pulls }
+}
+
+/** The App's open issue or pull request for a release newer than `o.tag`, or null. */
+async function newerBump(api, repo, o) {
+    const { issues, pulls } = await openBumps(api, repo, o)
+    const release = parseVersion(o.tag)
+    return [...pulls, ...issues].find((i) => compareVersions(i.version, release) > 0) ?? null
+}
+
+/** Why a release that arrives after a newer one does nothing in a repository. */
+const newerReason = (newer) => `#${newer.number} is already open for ${formatVersion(newer.version)}, a newer release`
+
+const byPerson = (item) => item.user?.type !== 'Bot'
+
+/** Whether a person has taken an issue up: an assignee, a comment, an edit of the body, a linked branch or an open pull request of theirs. */
+async function takenUp(api, repo, issue) {
+    if ((issue.assignees ?? []).length > 0) return true
+    if (issue.comments > 0 && (await api.list(`/repos/${repo}/issues/${issue.number}/comments`)).some(byPerson)) return true
+    const [owner, name] = repo.split('/')
+    const found = await api.send('POST', '/graphql', {
+        query: `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){editor{__typename} linkedBranches(first:1){totalCount} closedByPullRequestsReferences(first:50,includeClosedPrs:false){totalCount nodes{author{__typename}}}}}}`,
+        variables: { o: owner, r: name, n: issue.number },
+    })
+    const links = found?.data?.repository?.issue
+    // An answer that cannot be read is not an answer of "nobody".
+    if (found?.errors || !links) throw new HttpError('POST', '/graphql', 200, `the links of #${issue.number} could not be read: ${JSON.stringify(found?.errors ?? found).slice(0, 200)}`)
+    const pulls = links.closedByPullRequestsReferences
+    // `editor` is who last edited the body, and null for one never edited.
+    return (links.editor && links.editor.__typename !== 'Bot') || links.linkedBranches.totalCount > 0 || pulls.totalCount > pulls.nodes.length || pulls.nodes.some((p) => p.author?.__typename !== 'Bot')
+}
+
+/** Whether a person has commented on or reviewed a pull request. Their commits are read separately. */
+async function pullTakenUp(api, repo, number) {
+    for (const path of [`issues/${number}/comments`, `pulls/${number}/comments`, `pulls/${number}/reviews`]) {
+        if ((await api.list(`/repos/${repo}/${path}`)).some(byPerson)) return true
+    }
+    return false
+}
+
+/** GitHub lists no more than this many of a pull request's commits, so a list this long may be incomplete. */
+const COMMIT_LIMIT = 250
+
+/**
+ * What a release `o.tag` does with the App's open issues and pull requests for older releases: `pulls` and `issues` are
+ * closed. With `issuesOnly`, where the release has no pull request by design, no pull request is closed, and neither is
+ * the issue of one that is open. A pull request holding a commit the workflow did not make is `kept`, and so is its issue. An issue a person
+ * has taken up is `taken`, and so is the pull request for the same release. Nothing is returned when a newer release's
+ * issue or pull request is open.
+ */
+async function superseded(api, repo, o, { issuesOnly = false } = {}) {
+    const none = { pulls: [], issues: [], kept: [], taken: [] }
+    const { issues, pulls } = await openBumps(api, repo, o)
+    const release = parseVersion(o.tag)
+    if ([...issues, ...pulls].some((i) => compareVersions(i.version, release) > 0)) return none
+
+    const older = (i) => compareVersions(i.version, release) < 0
+    const taken = []
+    for (const issue of issues.filter(older)) if (await takenUp(api, repo, issue)) taken.push(issue)
+    const versions = (items) => new Set(items.map((i) => formatVersion(i.version)))
+    const kept = []
+    const closable = []
+    for (const pull of pulls.filter(older)) {
+        const commits = await api.list(`/repos/${repo}/pulls/${pull.number}/commits`)
+        const others = commits.length >= COMMIT_LIMIT || commits.some((c) => c.commit?.author?.email !== o.gitEmail || c.commit?.committer?.email !== o.gitEmail)
+        if (others) kept.push(pull)
+        else if (versions(taken).has(formatVersion(pull.version))) continue
+        else if (await pullTakenUp(api, repo, pull.number)) {
+            // Its issue is the one told; a pull request without one is told itself.
+            const its = issues.filter((i) => formatVersion(i.version) === formatVersion(pull.version))
+            taken.push(...(its.length ? its : [pull]))
+        } else if (!issuesOnly) closable.push(pull)
+    }
+    const held = new Set([...versions(kept), ...versions(taken), ...(issuesOnly ? versions(pulls) : [])])
+    return { pulls: closable, issues: issues.filter((i) => older(i) && !held.has(formatVersion(i.version))), kept, taken }
+}
+
+const numbers = (items) => items.map((i) => `#${i.number}`).join(', ')
+
+const leftOpen = (verb, { kept, taken }) => [
+    kept.length ? `${verb} ${numbers(kept)} open, which holds commits by someone else` : '',
+    taken.length ? `${verb} ${numbers(taken)} open, which someone has taken up` : '',
+]
+
+/** Comments on an issue or pull request unless it already holds the comment for this release. */
+async function commentOnce(api, repo, number, o, text) {
+    const marker = `<!-- release-bump:superseded ${o.pkg} ${cleanVersion(o.tag)} -->`
+    const comments = await api.list(`/repos/${repo}/issues/${number}/comments`)
+    if (!comments.some((c) => c.body?.includes(marker))) await api.send('POST', `/repos/${repo}/issues/${number}/comments`, { body: `${text}\n\n${marker}` })
+}
+
+/**
+ * Carries out what `superseded` returns, naming `replacement`, the newer issue. Safe to run again: no comment is posted
+ * twice. One failure does not stop the rest. Answers with `note`, text for the run summary that is empty when there was
+ * nothing, and `failed`.
+ */
+async function supersede(api, repo, o, replacement, warn, options) {
+    let failed = false
+    const attempt = async (what, action) => {
+        try {
+            await action()
+            return true
+        } catch (error) {
+            if (!(error instanceof HttpError)) throw error
+            failed = true
+            warn(`${repo}: ${what}: ${error.message.replace(/\s+/g, ' ')}`)
+            return false
+        }
+    }
+    let found = { pulls: [], issues: [], kept: [], taken: [] }
+    await attempt('earlier releases\' issues and pull requests were not read', async () => {
+        found = await superseded(api, repo, o, options)
+    })
+    const moves = `#${replacement}, which moves \`${o.pkg}\` to ${cleanVersion(o.tag)}`
+    for (const issue of found.taken) {
+        await attempt(`#${issue.number} was not told of #${replacement}`, () => commentOnce(api, repo, issue.number, o, `A newer release is published: see ${moves}. This issue stays open because someone has taken it up.`))
+    }
+    const done = []
+    const stuck = new Set()
+    const close = async (item, path, change) => {
+        const closed = await attempt(`#${item.number} was not closed`, async () => {
+            await commentOnce(api, repo, item.number, o, `Superseded by ${moves}.`)
+            await api.send('PATCH', `/repos/${repo}/${path}/${item.number}`, change)
+        })
+        if (closed) done.push(item)
+        return closed
+    }
+    for (const pull of found.pulls) if (!(await close(pull, 'pulls', { state: 'closed' }))) stuck.add(formatVersion(pull.version))
+    // An issue whose pull request stayed open stays with it, for the next run.
+    for (const issue of found.issues) if (!stuck.has(formatVersion(issue.version))) await close(issue, 'issues', { state: 'closed', state_reason: 'not_planned' })
+    return { note: [done.length ? `closed ${numbers(done)}` : '', ...leftOpen('left', found)].filter(Boolean).join('; '), failed }
+}
+
+/** The dry run's counterpart of `supersede`: the same reading, and no write. */
+async function wouldSupersede(api, repo, o, options) {
+    const found = await superseded(api, repo, o, options)
+    const closing = [...found.pulls, ...found.issues]
+    return [closing.length ? `would close ${numbers(closing)}` : '', ...leftOpen('would leave', found)].filter(Boolean).join('; ')
+}
+
+const withNote = (action, note) => (note ? `${action}; ${note}` : action)
 
 // ---------------------------------------------------------------- Packagist
 
@@ -367,14 +575,30 @@ async function placeOnBoard(api, org, number, issueNodeId, status, warn) {
     }
 }
 
-async function fileIssue(api, o, repo, body) {
-    const issue = await api.send('POST', `/repos/${repo}/issues`, {
-        title: issueTitle(o.pkg, o.tag),
-        body,
-        labels: ['afk'],
-        type: 'Task',
-    })
-    return issue
+/** The label that puts a bump beside the other dependency updates. */
+const DEPENDENCIES = 'dependencies'
+
+async function fileIssue(api, o, repo, body, warn) {
+    const file = (labels) => api.send('POST', `/repos/${repo}/issues`, { title: issueTitle(o.pkg, o.tag), body, labels, type: 'Task' })
+    try {
+        return await file(['afk', DEPENDENCIES])
+    } catch (error) {
+        // GitHub's documentation does not say what an unknown label name does. A 422 wrote nothing, so filing again
+        // without the label cannot file a second issue.
+        if (error.status !== 422) throw error
+        warn(`${repo}: the issue was refused with the \`${DEPENDENCIES}\` label, so it is filed without it: ${error.message.replace(/\s+/g, ' ')}`)
+        return file(['afk'])
+    }
+}
+
+/** Labels the pull request. A refusal is a warning: the pull request is open either way. */
+async function labelPullRequest(api, repo, number, warn) {
+    try {
+        await api.send('POST', `/repos/${repo}/issues/${number}/labels`, { labels: [DEPENDENCIES] })
+    } catch (error) {
+        if (!(error instanceof HttpError)) throw error
+        warn(`${repo}: pull request #${number} was not labeled \`${DEPENDENCIES}\`: ${error.message.replace(/\s+/g, ' ')}`)
+    }
 }
 
 // ---------------------------------------------------------------- the modes
@@ -384,7 +608,7 @@ const WOULD_OPEN = 'would file an issue and open a pull request'
 const split = (text) => String(text ?? '').split(/[\s,]+/).filter(Boolean)
 
 /**
- * `plan`: what every consumer needs. Returns `{ rows, matrix, refused }`; `refused` names each repository whose issue GitHub refused. With `dryRun` nothing is written and the matrix is empty;
+ * `plan`: what every consumer needs. Returns `{ rows, matrix, refused, unclosed }`; `refused` names each repository whose issue GitHub refused, and `unclosed` each where an earlier item could not be closed. With `dryRun` nothing is written and the matrix is empty;
  * otherwise the issue-only consumers get their issue here and each other consumer goes to the matrix.
  */
 export async function plan(o, deps) {
@@ -397,6 +621,14 @@ export async function plan(o, deps) {
     const issueOnly = new Set(split(o.issueOnly).map((s) => s.toLowerCase()))
     const include = []
     const refused = []
+    const unclosed = new Set()
+    /** Closes, or on a dry run names, what an earlier release left in `repo`. */
+    const earlier = async (repo, replacement, options) => {
+        if (o.dryRun) return wouldSupersede(api, repo, o, options)
+        const { note, failed } = await supersede(api, repo, o, replacement, deps.warn, options)
+        if (failed) unclosed.add(repo)
+        return note
+    }
     for (const repo of await organizationRepositories(api, o.org)) {
         if (repo.full_name.toLowerCase() === o.self.toLowerCase()) continue
         const composer = await readComposer(api, repo)
@@ -408,9 +640,15 @@ export async function plan(o, deps) {
             rows.push({ ...row, action: `skipped: ${verdict.reason}` })
             continue
         }
-        const found = await existing(api, repo.full_name, o.pkg, o.tag)
+        const newer = await newerBump(api, repo.full_name, o)
+        if (newer) {
+            rows.push({ ...row, action: `skipped: ${newerReason(newer)}` })
+            continue
+        }
+        const found = await existing(api, repo.full_name, o.pkg, o.tag, o.botLogin)
         if (found.pullRequest) {
-            rows.push({ ...row, action: `skipped: pull request #${found.pullRequest.number} is already open` })
+            const note = await earlier(repo.full_name, found.issue?.number ?? found.pullRequest.number)
+            rows.push({ ...row, action: withNote(`skipped: pull request #${found.pullRequest.number} is already open`, note) })
             continue
         }
         // A run that pushed the branch and then failed leaves this behind, and so does a closed pull request.
@@ -424,11 +662,14 @@ export async function plan(o, deps) {
         let reason = verdict.kind === 'issue-only' ? verdict.reason : forced ? 'this repository is on the issue-only list, because its lock moves follow a set order' : null
         if (!reason) {
             const files = await rootFiles(api, repo)
-            reason = fileReason((name) => files.has(name))
+            reason = fileReason((name) => files.has(name), o.pkg)
         }
         if (reason) {
+            // A constraint that could not be rewritten is a refused pull request, which leaves the earlier items alone.
+            const replaced = (number) => (verdict.kind === 'issue-only' ? '' : earlier(repo.full_name, number, { issuesOnly: true }))
             if (found.issue) {
-                rows.push({ ...row, action: `skipped: issue #${found.issue.number} is already open` })
+                const note = await replaced(found.issue.number)
+                rows.push({ ...row, action: withNote(`skipped: issue #${found.issue.number} is already open`, note) })
                 continue
             }
             row.action = o.dryRun ? `would file an issue only: ${reason}` : 'filed an issue only'
@@ -436,7 +677,7 @@ export async function plan(o, deps) {
                 const body = issueBody({ ...o, ...row, section: need.section, crossing: verdict.crossing ?? null, reason })
                 let issue
                 try {
-                    issue = await fileIssue(api, o, repo.full_name, body)
+                    issue = await fileIssue(api, o, repo.full_name, body, deps.warn)
                 } catch (error) {
                     // One repository the App cannot write to does not hold back the others. The workflow's last job fails for it.
                     if (!(error instanceof HttpError)) throw error
@@ -447,11 +688,16 @@ export async function plan(o, deps) {
                 }
                 row.action += ` (#${issue.number})`
                 await placeOnBoard(api, o.org, o.project, issue.node_id, 'Todo', deps.warn)
+                row.action = withNote(row.action, await replaced(issue.number))
+            } else {
+                row.action = withNote(row.action, await replaced())
             }
             rows.push(row)
             continue
         }
         row.action = o.dryRun ? WOULD_OPEN : 'queued for the pull request'
+        // On a live run the move step closes the earlier ones, once the new issue exists.
+        if (o.dryRun) row.action = withNote(row.action, await wouldSupersede(api, repo.full_name, o))
         rows.push(row)
         include.push({
             repository: repo.full_name,
@@ -462,7 +708,7 @@ export async function plan(o, deps) {
             crossing: verdict.crossing ?? '',
         })
     }
-    return { rows, matrix: { include: o.dryRun ? [] : include }, refused }
+    return { rows, matrix: { include: o.dryRun ? [] : include }, refused, unclosed: [...unclosed] }
 }
 
 const run = (deps, cmd, args, cwd) => deps.exec(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
@@ -481,26 +727,35 @@ export async function apply(o, deps) {
     const details = { ...o, section: findRequirement(JSON.parse(original), o.pkg)?.section ?? 'require', from: consumer.from, to: consumer.to, crossing: consumer.crossing || null }
     const releaseUrl = o.releaseUrl
 
-    const found = await existing(api, consumer.repository, o.pkg, o.tag)
-    if (found.pullRequest) return { outcome: 'skipped', reason: `pull request #${found.pullRequest.number} is already open` }
+    const newer = await newerBump(api, consumer.repository, o)
+    if (newer) return { outcome: 'skipped', reason: newerReason(newer) }
+    const found = await existing(api, consumer.repository, o.pkg, o.tag, o.botLogin)
+    const replacing = async (result, replacement, options) => {
+        const { note, failed } = await supersede(api, consumer.repository, o, replacement, deps.warn, options)
+        return { ...result, ...(note ? { earlier: note } : {}), ...(failed ? { unclosed: true } : {}) }
+    }
+    if (found.pullRequest) return replacing({ outcome: 'skipped', reason: `pull request #${found.pullRequest.number} is already open` }, found.issue?.number ?? found.pullRequest.number)
     if (found.branch) {
         const branch = branchName(o.pkg, o.tag)
         deps.warn(`${consumer.repository} was not moved: the branch ${branch} exists with no open pull request. Open one from it, or delete the branch and re-run the workflow.`)
         return { outcome: 'skipped', reason: `the branch \`${branch}\` exists with no open pull request` }
     }
 
-    const issueOnly = async (reason) => {
+    // A refused or failed pull request leaves the earlier items open: the earlier pull request is still a way to move.
+    // Where this release has none by design, its issue replaces the earlier issues.
+    const issueOnly = async (reason, { byDesign = false } = {}) => {
         const number = found.issue?.number ?? (await (async () => {
-            const issue = await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason }))
+            const issue = await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason }), deps.warn)
             await placeOnBoard(api, o.org, o.project, issue.node_id, 'Todo', deps.warn)
             return issue.number
         })())
-        return { outcome: 'issue-only', reason, issue: number }
+        const result = { outcome: 'issue-only', reason, issue: number }
+        return byDesign ? replacing(result, number, { issuesOnly: true }) : result
     }
 
     // The plan has already read these from the default branch; the checkout may be newer.
-    const blocked = fileReason((name) => existsSync(join(o.dir, name)))
-    if (blocked) return issueOnly(blocked)
+    const blocked = fileReason((name) => existsSync(join(o.dir, name)), o.pkg)
+    if (blocked) return issueOnly(blocked, { byDesign: true })
 
     writeFileSync(composerPath, replaceConstraint(original, o.pkg, consumer.from, consumer.to))
     try {
@@ -521,7 +776,14 @@ export async function apply(o, deps) {
         return restore(deps, o, original, lockBefore, issueOnly, `the update would also move ${names}, which are not \`${o.pkg}\` or its own dependencies`)
     }
 
-    const issue = found.issue ?? (await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason: null })))
+    const held = statamicReason(diff.changed)
+    if (held) return restore(deps, o, original, lockBefore, issueOnly, held)
+
+    const patchesPath = join(o.dir, 'patches.lock.json')
+    const patched = existsSync(patchesPath) ? patchesReason(readFileSync(patchesPath, 'utf8'), lockBefore, lockAfter, diff.changed) : null
+    if (patched) return restore(deps, o, original, lockBefore, issueOnly, patched, { byDesign: true })
+
+    const issue = found.issue ?? (await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason: null }), deps.warn))
     if (!found.issue) await placeOnBoard(api, o.org, o.project, issue.node_id, 'In Progress', deps.warn)
     const branch = branchName(o.pkg, o.tag)
     const message = `build: move \`${o.pkg}\` to ${cleanVersion(o.tag)}`
@@ -536,14 +798,15 @@ export async function apply(o, deps) {
         draft: false,
         body: pullRequestBody({ ...details, pkg: o.pkg, tag: o.tag, releaseUrl, issue: issue.number, changed: diff.changed }),
     })
+    await labelPullRequest(api, consumer.repository, pr.number, deps.warn)
     if (o.assignee) await api.send('POST', `/repos/${consumer.repository}/issues/${pr.number}/assignees`, { assignees: [o.assignee] })
-    return { outcome: 'pull-request', issue: issue.number, pullRequest: pr.number }
+    return replacing({ outcome: 'pull-request', issue: issue.number, pullRequest: pr.number }, issue.number)
 }
 
-async function restore(deps, o, original, lockBefore, issueOnly, reason) {
+async function restore(deps, o, original, lockBefore, issueOnly, reason, options) {
     writeFileSync(join(o.dir, 'composer.json'), original)
     writeFileSync(join(o.dir, 'composer.lock'), JSON.stringify(lockBefore))
-    return issueOnly(reason)
+    return issueOnly(reason, options)
 }
 
 // ---------------------------------------------------------------- entry point
@@ -562,7 +825,7 @@ const table = (rows) => {
 /** What a dry run cannot know, for the rows planned as a pull request. Empty when there are none. */
 const dryRunNote = (rows) =>
     rows.some((r) => r.action === WOULD_OPEN)
-        ? `A row that "${WOULD_OPEN}" can still end as an issue only. The move step decides that, when \`composer update\` fails, leaves the package below the release, or would move other packages.\n`
+        ? `A row that "${WOULD_OPEN}" can still end as an issue only. The move step decides that, when \`composer update\` fails, leaves the package below the release, would move other packages, or may change \`patches.lock.json\`.\n`
         : ''
 
 export async function main(mode, env, deps) {
@@ -581,6 +844,7 @@ export async function main(mode, env, deps) {
         packagistMinutes: Number(env.PACKAGIST_WAIT_MINUTES || 10),
         releaseUrl: env.RELEASE_URL || `https://github.com/${env.SELF_REPOSITORY}/releases/tag/${env.RELEASE_TAG}`,
         assignee: env.PULL_REQUEST_ASSIGNEE || '',
+        botLogin: env.APP_SLUG ? `${env.APP_SLUG}[bot]` : '',
         gitName: env.GIT_NAME || 'github-actions[bot]',
         gitEmail: env.GIT_EMAIL || '41898282+github-actions[bot]@users.noreply.github.com',
     }
@@ -589,6 +853,7 @@ export async function main(mode, env, deps) {
         const result = await plan(o, deps)
         output('matrix', JSON.stringify(result.matrix))
         output('refused', (result.refused ?? []).join(' '))
+        output('unclosed', (result.unclosed ?? []).join(' '))
         summary(`## Moving consumers of \`${o.pkg}\` to ${o.tag}${o.dryRun ? ' (dry run)' : ''}\n`)
         summary(result.skipped ? `${result.skipped}.` : table(result.rows))
         const note = o.dryRun ? dryRunNote(result.rows) : ''
@@ -597,7 +862,9 @@ export async function main(mode, env, deps) {
     }
     if (mode === 'apply') {
         const result = await apply({ ...o, consumer: JSON.parse(env.CONSUMER), dir: env.CONSUMER_DIR }, deps)
-        summary(`### ${JSON.parse(env.CONSUMER).repository}: ${result.outcome}${result.reason ? `, ${result.reason}` : ''}${result.pullRequest ? ` (pull request #${result.pullRequest})` : ''}`)
+        summary(`### ${JSON.parse(env.CONSUMER).repository}: ${result.outcome}${result.reason ? `, ${result.reason}` : ''}${result.pullRequest ? ` (pull request #${result.pullRequest})` : ''}${result.earlier ? `; ${result.earlier}` : ''}`)
+        // Everything else is done and written above; the job still ends red.
+        if (result.unclosed) throw new Error('an earlier release\'s issue or pull request could not be closed; see the warnings, then re-run the workflow')
         return result
     }
     throw new Error(`unknown mode \`${mode}\`; expected plan or apply`)

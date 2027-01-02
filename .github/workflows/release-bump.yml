@@ -26,9 +26,11 @@ name: Release bump
 # Contents, Issues and Pull requests write, and on the organization, Projects write.
 #
 # Each consumer runs `composer update <package> --with-dependencies --no-install` alone, and the lock may move only that
-# package and the packages it requires. A consumer whose update would move anything else, whose constraint is a shape
-# the workflow does not rewrite, or that uses `patches.lock.json`, gets an issue that says why and no pull request. A
-# second run does nothing in a consumer that already has the branch or an open pull request for the version.
+# package and the packages it requires. A consumer whose update would move anything else or may change
+# `patches.lock.json`, or whose constraint is a shape the workflow does not rewrite, gets an issue that says why and no
+# pull request, and so does every consumer of a `patches-*` package. A second run files and opens nothing new in a
+# consumer that already has the branch or an open pull request for the version. A newer release closes the App's open
+# issue and pull request for an earlier one that nobody has taken up. An earlier release that arrives late does nothing.
 #
 # The workflow does not read the `RUN_REMOTE_CI` variable (UAMS-Web/uams-ci-workflows#254). It is release automation that
 # runs once per release, not a check on a pull request, so a package repository that is private gets its bump work
@@ -90,6 +92,13 @@ on:
 # Nothing at the workflow level; the App token does the writing.
 permissions: {}
 
+# One release of a package at a time, so that two close together cannot miss or close each other's issues and pull
+# requests. Nothing is cancelled, and with `queue: max` a waiting run is not replaced by a later one.
+concurrency:
+  group: release-bump-${{ inputs.package || github.event.repository.name }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   plan:
     name: Plan the moves
@@ -100,6 +109,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       refused: ${{ steps.plan.outputs.refused }}
+      unclosed: ${{ steps.plan.outputs.unclosed }}
       package: ${{ steps.names.outputs.package }}
       tag: ${{ steps.names.outputs.tag }}
     steps:
@@ -132,6 +142,7 @@ jobs:
         with:
           mode: plan
           token: ${{ steps.token.outputs.token }}
+          app-slug: ${{ steps.token.outputs.app-slug }}
           package: ${{ steps.names.outputs.package }}
           release-tag: ${{ steps.names.outputs.tag }}
           prerelease: ${{ github.event.release.prerelease || 'false' }}
@@ -182,6 +193,7 @@ jobs:
         with:
           mode: apply
           token: ${{ steps.token.outputs.token }}
+          app-slug: ${{ steps.token.outputs.app-slug }}
           package: ${{ needs.plan.outputs.package }}
           release-tag: ${{ needs.plan.outputs.tag }}
           organization: ${{ github.repository_owner }}
@@ -191,11 +203,11 @@ jobs:
           consumer: ${{ toJSON(matrix) }}
           consumer-directory: ${{ github.workspace }}/consumer
 
-  # A refused issue does not stop the moves above, so it fails here, after them.
+  # A refused issue, or an earlier one the plan could not close, does not stop the moves above, so it fails here, after them.
   refused:
-    name: Issues GitHub refused
+    name: Failures left by the plan
     needs: [plan, bump]
-    if: ${{ !cancelled() && needs.plan.outputs.refused != '' }}
+    if: ${{ !cancelled() && (needs.plan.outputs.refused != '' || needs.plan.outputs.unclosed != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -203,6 +215,8 @@ jobs:
         shell: bash
         env:
           REFUSED: ${{ needs.plan.outputs.refused }}
+          UNCLOSED: ${{ needs.plan.outputs.unclosed }}
         run: |
-          echo "::error::GitHub refused the issue in: $REFUSED. Check that the App is installed there and may write issues, then re-run the workflow."
+          if [ -n "$REFUSED" ]; then echo "::error::GitHub refused the issue in: $REFUSED. Check that the App is installed there and may write issues, then re-run the workflow."; fi
+          if [ -n "$UNCLOSED" ]; then echo "::error::An earlier release's issue or pull request could not be closed in: $UNCLOSED. Read the plan job's warnings, then re-run the workflow."; fi
           exit 1
