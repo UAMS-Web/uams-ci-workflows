@@ -55,7 +55,17 @@ The constraint is rewritten to the release:
 | `^0.4.1`, release `0.5.0` | `^0.5.0`, and the issue says the move crosses a minor |
 | at or above the release already | nothing is filed |
 
-Then `composer update <package> --with-dependencies --no-install` runs on a runner with the consumer's PHP (`config.platform.php`, else 8.4). The lock may move only that package and the packages it requires. When it moves anything else, the issue says which packages, and no pull request is opened. The same holds for a constraint of a shape the table does not cover, a consumer with no `composer.lock`, a failed update, and a consumer that carries `patches.lock.json`, whose relock this workflow does not do.
+Then `composer update <package> --with-dependencies --no-install` runs on a runner with the consumer's PHP (`config.platform.php`, else 8.4). The lock may move only that package and the packages it requires. When it moves anything else, the issue says which packages, and no pull request is opened. The same holds for a constraint of a shape the table does not cover, a consumer with no `composer.lock` and a failed update.
+
+## Consumers with patches
+
+This workflow does not rebuild `patches.lock.json`. A consumer that carries one gets a pull request only when the update cannot change that file: no package the update moves is patched, supplies a listed patch, declares patches of its own or is a `patches-*` package. Otherwise it gets the issue only, which names the packages. A file the workflow cannot read counts as one that may change.
+
+A release of a `patches-*` package gets an issue only in every consumer.
+
+## Earlier releases
+
+When a release files or finds its issue or pull request in a consumer, the workflow closes its own open issue and pull request there for each earlier release of the same package, with a comment naming the newer one. Only what the App opened is closed. A pull request holding a commit the workflow did not make is left open, as is the issue it closes, and the job summary names it. A release published after a newer one closes nothing. The branches are left in place. It never merges.
 
 Each issue is of type Task, carries the `afk` and `dependencies` labels, and goes on the organization project as `Todo` (`In Progress` once its pull request is open). The pull request is opened ready from `bump/<package>-<version>` and closes the issue. The pull request carries the `dependencies` label. Where GitHub refuses that label, the issue is filed with `afk` alone, the pull request is left unlabeled, and the run log holds a warning; neither is lost.
 
@@ -72,11 +82,11 @@ A request that GitHub refuses fails the run and is named in the error. When it r
 | `client-id-variable` | The name of the variable that holds the App's Client ID. Default `RELEASE_BUMP_APP_CLIENT_ID`. |
 | `app-private-key-secret` | The name of the secret that holds the App's key. Default `RELEASE_BUMP_APP_PRIVATE_KEY`. |
 | `issue-only-repositories` | Repositories that get an issue and never a pull request, by name or full name. |
-| `dry-run` | `true` prints what would be filed and opened in the job summary, and writes nothing. |
+| `dry-run` | `true` prints what would be filed, opened and closed in the job summary, and writes nothing. |
 | `project-number` | The organization project the issues are added to. Default `1`. |
 | `packagist-wait-minutes` | Minutes to wait for Packagist before the run fails. Default `10`. |
 | `pull-request-assignee` | The login assigned to each pull request. Empty assigns nobody. |
 
 ## Checking a release before it matters
 
-Run the workflow with `dry-run: true` against a published release. The job summary lists every consumer with its old and new constraint and what would be done. A consumer that has no `composer.lock`, or carries `patches.lock.json`, is listed as an issue only, with the reason. A consumer listed for a pull request can still end as an issue only: the dry run does not run `composer update`, so it cannot see an update that fails, leaves the package below the release, or would move other packages. A release that is a pre-release produces an empty list.
+Run the workflow with `dry-run: true` against a published release. The job summary lists every consumer with its old and new constraint and what would be done. A consumer that has no `composer.lock`, and every consumer of a `patches-*` release, is listed as an issue only, with the reason. The summary also names what would be closed and what would be left open. A consumer listed for a pull request can still end as an issue only: the dry run does not run `composer update`, so it cannot see an update that fails, leaves the package below the release, would move other packages, or may change `patches.lock.json`. A release that is a pre-release produces an empty list.

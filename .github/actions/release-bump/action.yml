@@ -40,6 +40,9 @@ inputs:
   pull-request-assignee:
     description: The login assigned to each pull request. Empty assigns nobody.
     default: ''
+  app-slug:
+    description: The GitHub App's slug, whose bot's earlier issues and pull requests a newer release closes. Empty closes nothing.
+    default: ''
   consumer:
     description: The matrix entry, as JSON. Used by `apply`.
     default: ''
@@ -74,6 +77,7 @@ runs:
         DRY_RUN: ${{ inputs.dry-run }}
         PACKAGIST_WAIT_MINUTES: ${{ inputs.packagist-wait-minutes }}
         PULL_REQUEST_ASSIGNEE: ${{ inputs.pull-request-assignee }}
+        APP_SLUG: ${{ inputs.app-slug }}
         CONSUMER: ${{ inputs.consumer }}
         CONSUMER_DIR: ${{ inputs.consumer-directory }}
         RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ inputs.release-tag }}

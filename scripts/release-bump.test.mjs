@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-    apply, branchName, dependencyClosure, isPrerelease, issueBody, issueTitle, lockChanges, main, phpMinor, plan, pullRequestBody,
+    apply, branchName, dependencyClosure, isPrerelease, issueBody, issueTitle, lockChanges, main, patchesReason, phpMinor, plan, pullRequestBody,
     replaceConstraint, rewriteConstraint, waitForPackagist,
 } from '../.github/actions/release-bump/release-bump.mjs'
 
@@ -165,7 +165,16 @@ function stand(over = {}) {
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/git\/ref\/heads\//.exec(path)
         if (m) return json(null, repos[m[1]].branch ? 200 : 404)
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/pulls\?/.exec(path)
-        if (m) return json(repos[m[1]].pulls ?? [])
+        if (m) {
+            // The lookup for one release's branch asks by `head`; the reading of every open one does not.
+            const head = /head=([^&]+)/.exec(path)
+            const pulls = repos[m[1]].pulls ?? []
+            return json(head ? pulls.filter((p) => !p.head || `UAMS-Web:${p.head.ref}` === decodeURIComponent(head[1])) : /[?&]page=1$/.test(path) ? pulls : [])
+        }
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/pulls\/(\d+)\/commits\?per_page=100&page=1$/.exec(path)
+        if (m) return json(repos[m[1]].commits?.[m[2]] ?? [])
+        if (/^\/repos\/UAMS-Web\/[^/]+\/issues\/\d+\/comments$/.test(path) && method === 'POST') return json({}, 201)
+        if (/^\/repos\/UAMS-Web\/[^/]+\/(issues|pulls)\/\d+$/.test(path) && method === 'PATCH') return json({}, 200)
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/issues\?state=open&per_page=100&page=(\d+)$/.exec(path)
         if (m) return json(m[2] === '1' ? repos[m[1]].issues ?? [] : [])
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/issues$/.exec(path)
@@ -220,24 +229,23 @@ const byFiles = () => ({
     'UAMS-Web/aether-plain': repo('aether-plain', { require: { [PKG]: '^0.4.1' } }, { files: ['composer.json', 'composer.lock', 'patches'] }),
 })
 
-test('a dry run plans an issue only for a consumer with a patches lock or no lock, and a pull request for the rest (#263)', async () => {
+test('a dry run plans an issue only for a consumer with no lock, and a pull request for the rest, patched or not (#263, #298)', async () => {
     const api = stand({ repos: byFiles() })
     const { rows } = await plan(options({ dryRun: true }), api)
     const by = Object.fromEntries(rows.map((r) => [r.repository, r.action]))
-    assert.match(by['UAMS-Web/aether-patched'], /^would file an issue only: .*`patches\.lock\.json` may need relocking/)
+    assert.equal(by['UAMS-Web/aether-patched'], 'would file an issue and open a pull request')
     assert.match(by['UAMS-Web/aether-nolock'], /^would file an issue only: .*no `composer\.lock`/)
     assert.equal(by['UAMS-Web/aether-plain'], 'would file an issue and open a pull request')
     assert.deepEqual(api.log, [])
 })
 
-test('a live run does what the dry run planned: those two get their issue and only the third is queued (#263)', async () => {
+test('a live run does what the dry run planned: one gets its issue and the other two are queued (#263)', async () => {
     const api = stand({ repos: byFiles() })
     const { matrix } = await plan(options(), api)
-    assert.deepEqual(matrix.include.map((e) => e.repository), ['UAMS-Web/aether-plain'])
+    assert.deepEqual(matrix.include.map((e) => e.repository), ['UAMS-Web/aether-patched', 'UAMS-Web/aether-plain'])
     const posts = api.log.filter((e) => e.path.endsWith('/issues'))
-    assert.deepEqual(posts.map((e) => e.path), ['/repos/UAMS-Web/aether-patched/issues', '/repos/UAMS-Web/aether-nolock/issues'])
-    assert.match(posts[0].body.body, /A pull request was not opened: it uses `cweagans\/composer-patches`/)
-    assert.match(posts[1].body.body, /A pull request was not opened: the repository has no `composer\.lock`/)
+    assert.deepEqual(posts.map((e) => e.path), ['/repos/UAMS-Web/aether-nolock/issues'])
+    assert.match(posts[0].body.body, /A pull request was not opened: the repository has no `composer\.lock`/)
 })
 
 test('a repository whose root cannot be listed stops the plan rather than reading as one without a lock', async () => {
@@ -254,7 +262,7 @@ test('the dry-run summary says what only the move step decides, and only when a 
         await main('plan', env, stand({ repos }))
         return readFileSync(file, 'utf8')
     }
-    const { 'UAMS-Web/aether-plain': plain, ...issueOnly } = byFiles()
+    const { 'UAMS-Web/aether-plain': plain, 'UAMS-Web/aether-patched': _patched, ...issueOnly } = byFiles()
     assert.match(await summaryOf(byFiles(), true), /can still end as an issue only\. The move step decides that, when `composer update` fails/)
     assert.doesNotMatch(await summaryOf(issueOnly, true), /move step decides/)
     assert.doesNotMatch(await summaryOf({ 'UAMS-Web/aether-plain': plain }, false), /move step decides/)
@@ -362,7 +370,7 @@ function consumerDir({ lock, composer, patches = false }) {
     const dir = mkdtempSync(join(tmpdir(), 'release-bump-'))
     writeFileSync(join(dir, 'composer.json'), composer)
     if (lock) writeFileSync(join(dir, 'composer.lock'), JSON.stringify(lock))
-    if (patches) writeFileSync(join(dir, 'patches.lock.json'), '{}')
+    if (patches) writeFileSync(join(dir, 'patches.lock.json'), typeof patches === 'string' ? patches : '{}')
     return dir
 }
 const COMPOSER = '{\n    "require": {\n        "uams-web/aether-people": "^0.4.1"\n    }\n}\n'
@@ -424,15 +432,15 @@ test('an update that moves another package gets an issue and no pull request, an
     assert.equal(api.log.filter((e) => e.path === '/graphql').length, 3)
 })
 
-test('a composer failure, a missing lock and a patches lock each end in an issue and no pull request', async () => {
+test('a composer failure, a missing lock and an unreadable patches lock each end in an issue and no pull request', async () => {
     const failed = await runApply({ fail: 'Your requirements could not be resolved to an installable set of packages.' })
     assert.equal(failed.result.outcome, 'issue-only')
     assert.match(failed.result.reason, /composer update uams-web\/aether-people` failed: .*could not be resolved/)
     assert.equal(readFileSync(join(failed.dir, 'composer.json'), 'utf8'), COMPOSER)
     const noLock = await runApply({ lock: null, lockAfter: LOCK_BEFORE })
     assert.match(noLock.result.reason, /no `composer\.lock`/)
-    const patched = await runApply({ patches: true, lockAfter: LOCK_BEFORE })
-    assert.match(patched.result.reason, /patches\.lock\.json/)
+    const patched = await runApply({ patches: true, lockAfter: pkgs([PKG, '0.4.2'], ['uams-web/shared', '1.0.0'], ['laravel/framework', '12.0.0']) })
+    assert.match(patched.result.reason, /`patches\.lock\.json` could not be read/)
     for (const r of [failed, noLock, patched]) {
         assert.equal(r.result.outcome, 'issue-only')
         assert.ok(!r.api.log.some((e) => e.path.endsWith('/pulls')))
@@ -503,6 +511,146 @@ test('a repository that refuses the label still gets its issue and its pull requ
     assert.deepEqual(result, { outcome: 'pull-request', issue: 7, pullRequest: 8 })
     assert.deepEqual(api.log.filter((e) => e.path.endsWith('/issues') && !e.refused).map((e) => e.body.labels), [['afk']])
     assert.equal(api.warnings.length, 2)
+})
+
+// ---------------------------------------------------------------- consumers with patches (#298)
+
+const listed = (target, url) => JSON.stringify({ _hash: 'h', patches: { [target]: [{ package: target, url, sha256: 's' }] } })
+const OWN_PATCH = listed('laravel/framework', 'patches/framework.patch')
+
+test('a consumer whose patches the update does not touch gets an issue and a pull request that closes it (#298)', async () => {
+    const { result, api } = await runApply({ patches: OWN_PATCH, lockAfter: AFTER })
+    assert.deepEqual(result, { outcome: 'pull-request', issue: 7, pullRequest: 8 })
+    assert.match(api.log.find((e) => e.path.endsWith('/pulls')).body.body, /^Closes #7\.$/m)
+})
+
+test('an update that moves a patched package, or one that supplies patches, gets the issue only and says why (#298)', async () => {
+    for (const [patches, name] of [
+        [listed('uams-web/shared', 'patches/shared.patch'), 'uams-web/shared'],
+        [listed('vendor/other', 'vendor/uams-web/shared/patches/other.patch'), 'uams-web/shared'],
+        [listed('vendor/other', './lib/uams-web/aether-people/patches/other.patch'), PKG],
+    ]) {
+        const { result, api, t, dir } = await runApply({ patches, lockAfter: AFTER })
+        assert.equal(result.outcome, 'issue-only', name)
+        assert.match(result.reason, new RegExp(`the update moves .*\`${name}\`.*patches\\.lock\\.json`))
+        assert.match(api.log.find((e) => e.path.endsWith('/issues')).body.body, /A pull request was not opened: the update moves/)
+        assert.ok(!api.log.some((e) => e.path.endsWith('/pulls')))
+        assert.ok(!t.calls.some((c) => c.startsWith('git ')))
+        assert.equal(readFileSync(join(dir, 'composer.json'), 'utf8'), COMPOSER)
+    }
+})
+
+test('patchesReason: declared patches, a patches package and an unreadable file count, and a near name does not (#298)', () => {
+    const moved = [{ name: 'a/b' }]
+    const lock = (extra) => ({ packages: [{ name: 'a/b', version: '1', extra }] })
+    assert.equal(patchesReason('{"patches":[]}', lock(), lock(), moved), null)
+    assert.equal(patchesReason(listed('x/y', 'vendor/a/bee/p.patch'), lock(), lock(), moved), null)
+    assert.match(patchesReason('{"patches":[]}', lock(), lock({ patches: { 'x/y': {} } }), moved), /`a\/b`/)
+    assert.match(patchesReason('{"patches":[]}', lock(), lock(), [{ name: 'uams-web/patches-x' }]), /patches-x/)
+    for (const text of ['not json', '{}', '{"patches":["p"]}', '{"patches":{"x/y":[{}]}}']) assert.match(patchesReason(text, lock(), lock(), moved), /could not be read/, text)
+})
+
+test('a `patches-*` release files the issue only, in every consumer, and says why (#298)', async () => {
+    const pkg = 'uams-web/patches-pest-plugin-mutate'
+    const api = stand({ repos: { 'UAMS-Web/aether-seo': repo('aether-seo', { 'require-dev': { [pkg]: '^0.4.1' } }) } })
+    const packagist = (url, init) => (url.startsWith('https://repo.packagist.org') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ packages: { [pkg]: [{ version: 'v0.4.2' }] } }) }) : api.fetch(url, init))
+    const { matrix, rows } = await plan(options({ pkg }), { ...api, fetch: packagist })
+    assert.deepEqual(matrix.include, [])
+    assert.equal(rows[0].action, 'filed an issue only (#7)')
+    assert.match(api.log.find((e) => e.path.endsWith('/issues')).body.body, /A pull request was not opened: it is a patches package/)
+})
+
+// ---------------------------------------------------------------- earlier releases (#298)
+
+const BOT = 'uams-web-release-bump[bot]'
+const MAIL = 'bot@example.test'
+const NAME = 'UAMS-Web/aether-seo'
+const oldIssue = (number, version, login = BOT) => ({ number, title: issueTitle(PKG, version), user: { login } })
+const oldPull = (number, version, login = BOT) => ({ number, user: { login }, head: { ref: branchName(PKG, version), repo: { full_name: NAME } } })
+const commit = (author, committer = author) => ({ commit: { author: { email: author }, committer: { email: committer } } })
+
+/** One consumer holding what earlier releases left, and `runApply` for `v0.4.2` over it. */
+async function overEarlier(extra, over = {}) {
+    const repos = { [NAME]: repo('aether-seo', {}, extra) }
+    return runApply({ lockAfter: AFTER, repos, over: { botLogin: BOT, gitEmail: MAIL, ...over } })
+}
+const closed = (api) => api.log.filter((e) => e.method === 'PATCH').map((e) => e.path.split('/').slice(-2).join('/'))
+
+test('a newer release closes the earlier issue and pull request, each with a comment naming the newer one (#298)', async () => {
+    const dir = consumerDir({ lock: LOCK_BEFORE, composer: COMPOSER })
+    const api = stand({ repos: { [NAME]: repo('aether-seo', {}, { issues: [oldIssue(3, 'v0.4.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] } }) } })
+    const t = tools(dir, { lockAfter: AFTER })
+    const result = await apply({ ...options({ botLogin: BOT }), consumer: ENTRY, dir, assignee: '', gitName: 'bot', gitEmail: MAIL }, { ...api, exec: t.exec })
+    assert.equal(result.earlier, 'closed #4, #3')
+    assert.deepEqual(closed(api), ['pulls/4', 'issues/3'])
+    assert.deepEqual(api.log.filter((e) => e.path.endsWith('/comments')).map((e) => e.body.body), Array(2).fill('Superseded by #8, which moves `uams-web/aether-people` to 0.4.2.'))
+    assert.deepEqual(api.log.find((e) => e.path.endsWith('/issues/3') && e.method === 'PATCH').body, { state: 'closed', state_reason: 'not_planned' })
+})
+
+/** `apply` for `v0.4.2` with the workflow's own committer, over what `extra` holds. */
+async function supersedeRun(extra) {
+    const dir = consumerDir({ lock: LOCK_BEFORE, composer: COMPOSER })
+    const api = stand({ repos: { [NAME]: repo('aether-seo', {}, extra) } })
+    const t = tools(dir, { lockAfter: AFTER })
+    const result = await apply({ ...options({ botLogin: BOT }), consumer: ENTRY, dir, assignee: '', gitName: 'bot', gitEmail: MAIL }, { ...api, exec: t.exec })
+    return { result, api }
+}
+
+test('a pull request with someone else\'s commit is left open, with its issue, and named (#298)', async () => {
+    for (const other of [commit('person@example.test'), commit(MAIL, 'noreply@github.com')]) {
+        const { result, api } = await supersedeRun({ issues: [oldIssue(3, 'v0.4.0'), oldIssue(5, 'v0.3.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL), other] } })
+        assert.deepEqual(closed(api), ['issues/5'])
+        assert.equal(result.earlier, 'closed #5; left #4 open, which holds commits by someone else')
+    }
+})
+
+test('only what the workflow opened for this package is closed (#298)', async () => {
+    const { result, api } = await supersedeRun({
+        issues: [oldIssue(3, 'v0.4.0', 'a-person'), { number: 9, title: issueTitle('uams-web/aether-peoples', 'v0.4.0'), user: { login: BOT } }],
+        pulls: [oldPull(4, 'v0.4.0', 'a-person'), { ...oldPull(6, 'v0.4.0'), head: { ref: branchName(PKG, 'v0.4.0'), repo: { full_name: 'someone/fork' } } }],
+    })
+    assert.deepEqual(closed(api), [])
+    assert.equal(result.earlier, undefined)
+})
+
+test('a release published after a newer one closes nothing, and neither does a run without the App\'s slug (#298)', async () => {
+    const { api } = await supersedeRun({ issues: [oldIssue(3, 'v0.4.0'), oldIssue(11, 'v0.5.0')] })
+    assert.deepEqual(closed(api), [])
+    const unnamed = await overEarlier({ issues: [oldIssue(3, 'v0.4.0')] }, { botLogin: '' })
+    assert.deepEqual(closed(unnamed.api), [])
+})
+
+test('the plan closes them when it files the issue only, and a dry run names them and writes nothing (#298)', async () => {
+    const repos = () => ({
+        'UAMS-Web/aether-nolock': repo('aether-nolock', { require: { [PKG]: '^0.4.1' } }, { files: ['composer.json'], issues: [oldIssue(3, 'v0.4.0')] }),
+        [NAME]: repo('aether-seo', { require: { [PKG]: '^0.4.1' } }, { issues: [oldIssue(5, 'v0.4.0')], pulls: [oldPull(4, 'v0.4.1')], commits: { 4: [commit('person@example.test')] } }),
+    })
+    const dry = stand({ repos: repos() })
+    const { rows } = await plan(options({ dryRun: true, botLogin: BOT, gitEmail: MAIL }), dry)
+    const by = Object.fromEntries(rows.map((r) => [r.repository, r.action]))
+    assert.match(by['UAMS-Web/aether-nolock'], /^would file an issue only: .*; would close #3$/)
+    assert.equal(by[NAME], 'would file an issue and open a pull request; would close #5; would leave #4 open, which holds commits by someone else')
+    assert.deepEqual(dry.log, [])
+
+    const live = stand({ repos: repos() })
+    const done = await plan(options({ botLogin: BOT, gitEmail: MAIL }), live)
+    assert.equal(done.rows.find((r) => r.repository === 'UAMS-Web/aether-nolock').action, 'filed an issue only (#7); closed #3')
+    assert.deepEqual(closed(live), ['issues/3'])
+})
+
+test('a close that GitHub refuses is a warning, and the pull request stands (#298)', async () => {
+    const dir = consumerDir({ lock: LOCK_BEFORE, composer: COMPOSER })
+    const api = stand({ repos: { [NAME]: repo('aether-seo', {}, { issues: [oldIssue(3, 'v0.4.0')] }) } })
+    const fetch = (url, init) => (init?.method === 'PATCH' ? Promise.resolve({ ok: false, status: 403, text: async () => '{}' }) : api.fetch(url, init))
+    const t = tools(dir, { lockAfter: AFTER })
+    const result = await apply({ ...options({ botLogin: BOT }), consumer: ENTRY, dir, assignee: '', gitName: 'bot', gitEmail: MAIL }, { ...api, fetch, exec: t.exec })
+    assert.equal(result.outcome, 'pull-request')
+    assert.equal(api.warnings.length, 1)
+})
+
+test('both jobs pass the App slug, and the action hands it to the script (#298)', () => {
+    assert.equal((workflow.match(/app-slug: \$\{\{ steps\.token\.outputs\.app-slug \}\}/g) ?? []).length, 2)
+    assert.match(action, /APP_SLUG: \$\{\{ inputs\.app-slug \}\}/)
 })
 
 // ---------------------------------------------------------------- the workflow
