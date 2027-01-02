@@ -154,7 +154,7 @@ function stand(over = {}) {
             const { o, r, n } = JSON.parse(init.body).variables
             const links = repos[`${o}/${r}`].links?.[n] ?? {}
             const pulls = (links.pulls ?? []).map((__typename) => ({ author: { __typename } }))
-            return json({ data: { repository: { issue: { linkedBranches: { totalCount: links.branches ?? 0 }, closedByPullRequestsReferences: { totalCount: pulls.length, nodes: pulls } } } } })
+            return json({ data: { repository: { issue: { editor: links.editor ? { __typename: links.editor } : null, linkedBranches: { totalCount: links.branches ?? 0 }, closedByPullRequestsReferences: { totalCount: pulls.length, nodes: pulls } } } } })
         }
         if (method !== 'GET') log.push({ method, path, body: init.body ? JSON.parse(init.body) : undefined })
         if (path === '/graphql') {
@@ -180,6 +180,8 @@ function stand(over = {}) {
         }
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/pulls\/(\d+)\/commits\?per_page=100&page=(\d+)$/.exec(path)
         if (m) return json((repos[m[1]].commits?.[m[2]] ?? []).slice((m[3] - 1) * 100, m[3] * 100))
+        m = /^\/repos\/(UAMS-Web\/[^/]+)\/pulls\/(\d+)\/(comments|reviews)\?per_page=100&page=1$/.exec(path)
+        if (m) return json(repos[m[1]][m[3] === 'reviews' ? 'reviews' : 'reviewComments']?.[m[2]] ?? [])
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/issues\/(\d+)\/comments(\?per_page=100&page=1)?$/.exec(path)
         if (m) {
             const key = `${m[1]}#${m[2]}`
@@ -702,9 +704,11 @@ test('links that cannot be read close nothing and mark the run (#298)', async ()
     assert.equal(result.unclosed, true)
 })
 
-test('a failed update, or a lock below the release, closes nothing (#298)', async () => {
+test('a refused or failed pull request closes nothing (#298)', async () => {
     const stuck = pkgs([PKG, '0.4.1'], ['uams-web/shared', '1.0.1'], ['laravel/framework', '12.0.0'])
-    for (const over of [{ fail: 'curl error 28: Operation timed out' }, { lockAfter: stuck }]) {
+    const other = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.1.0'])
+    const cms = (v, version) => pkgs([PKG, v, { 'statamic/cms': '^6.43.2' }], ['statamic/cms', version])
+    for (const over of [{ fail: 'curl error 28: Operation timed out' }, { lockAfter: stuck }, { lockAfter: other }, { lock: cms('0.4.1', '6.43.2'), lockAfter: cms('0.4.2', '6.45.0') }]) {
         const { result, api } = await applyOver({ issues: [oldIssue(3, 'v0.4.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] } }, over)
         assert.equal(result.outcome, 'issue-only')
         assert.deepEqual(closed(api), [])
@@ -773,6 +777,44 @@ test('a person\'s issue with the title is not reused (#298)', async () => {
 
 test('one release of a package runs at a time and none is cancelled (#298)', () => {
     assert.match(workflow, /^concurrency:\n {2}group: release-bump-\$\{\{ inputs\.package \|\| github\.event\.repository\.name \}\}\n {2}cancel-in-progress: false\n {2}queue: max\n/m)
+})
+
+test('a person\'s comment or review on the pull request keeps it and its issue (#298)', async () => {
+    for (const [why, extra] of [
+        ['a comment', { comments: { 4: [{ user: { type: 'User' }, body: 'Hold: testing this.' }] } }],
+        ['a review', { reviews: { 4: [{ user: { type: 'User' }, state: 'COMMENTED' }] } }],
+        ['a review comment', { reviewComments: { 4: [{ user: { type: 'User' } }] } }],
+    ]) {
+        const { result, api } = await applyOver({ issues: [oldIssue(3, 'v0.4.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] }, ...extra })
+        assert.deepEqual(closed(api), [], why)
+        assert.equal(result.earlier, 'left #3 open, which someone has taken up', why)
+        assert.equal(commentsOn(api, 3).length, 1, why)
+    }
+    const bots = await applyOver({ issues: [oldIssue(3, 'v0.4.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] }, reviews: { 4: [{ user: { type: 'Bot' } }] } })
+    assert.deepEqual(closed(bots.api), ['pulls/4', 'issues/3'])
+})
+
+test('an issue body a person edited last counts as taken up (#298)', async () => {
+    const edited = await applyOver({ issues: [oldIssue(3, 'v0.4.0')], links: { 3: { editor: 'User' } } })
+    assert.deepEqual(closed(edited.api), [])
+    const byBot = await applyOver({ issues: [oldIssue(3, 'v0.4.0')], links: { 3: { editor: 'Bot' } } })
+    assert.deepEqual(closed(byBot.api), ['issues/3'])
+})
+
+test('a release with no pull request by design closes the earlier issue and no pull request (#298)', async () => {
+    const patches = listed('uams-web/shared', 'patches/shared.patch')
+    const extra = { issues: [oldIssue(3, 'v0.4.0'), oldIssue(5, 'v0.3.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] } }
+    const repos = { [NAME]: repo('aether-seo', {}, extra) }
+    const { result, api } = await runApply({ patches, lockAfter: AFTER, repos, over: { botLogin: BOT, gitEmail: MAIL } })
+    assert.equal(result.outcome, 'issue-only')
+    assert.deepEqual(closed(api), ['issues/5'])
+})
+
+test('a constraint the workflow does not rewrite closes nothing (#298)', async () => {
+    const api = stand({ repos: { [NAME]: repo('aether-seo', { require: { [PKG]: '~0.4.1' } }, { issues: [oldIssue(3, 'v0.4.0')] }) } })
+    const { rows } = await plan(options({ botLogin: BOT, gitEmail: MAIL }), api)
+    assert.match(rows[0].action, /^filed an issue only \(#7\)$/)
+    assert.deepEqual(closed(api), [])
 })
 
 // ---------------------------------------------------------------- the workflow

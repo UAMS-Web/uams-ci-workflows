@@ -65,11 +65,11 @@ A release of a `patches-*` package gets an issue only in every consumer.
 
 ## Earlier releases
 
-Once a release has its pull request in a consumer, or its issue where the consumer gets the issue only, the workflow closes its own open issue and pull request there for each earlier release of the same package, with a comment naming the newer issue. Where `composer update` fails or resolves below the release, nothing is closed: the earlier pull request is still a way to move. It never merges, and the branches are left in place.
+Once a release has its pull request in a consumer, the workflow closes its own open issue and pull request there for each earlier release of the same package, with a comment naming the newer issue. Where the pull request is refused or fails (a failed `composer update`, a resolution below the release, a move of another package or of `statamic/cms`, or a constraint it does not rewrite), nothing is closed: the earlier pull request is still a way to move. Where the consumer gets the issue only by design (its patches, a `patches-*` release, no `composer.lock`, or the issue-only list), the newer issue closes the earlier issues, and no pull request or the issue of an open one. It never merges, and the branches are left in place.
 
 Only what the App opened is closed, and only what nobody has taken up:
 
-- An issue with an assignee, a comment by a person, a linked branch, or an open pull request by a person stays open, with the App's pull request for it, and gets one comment for each newer release naming its issue.
+- An issue with an assignee, a comment by a person, a body a person edited last, a linked branch, or an open pull request by a person stays open, with the App's pull request for it, and gets one comment for each newer release naming its issue. So does an issue whose pull request from the App has a person's comment or review.
 - A pull request holding a commit the workflow did not make stays open, as does its issue. So does one with 250 or more commits, which is as many as GitHub lists.
 
 A release that arrives while a newer one is open in a consumer files and opens nothing there. Releases of one package run one at a time.
@@ -82,4 +82,4 @@ A package can require a `statamic/cms` that the consumer's lock does not hold ye
 
 ## Checking a release before it matters
 
-Run the workflow with `dry-run: true` against a published release. The job summary lists every consumer with its old and new constraint and what would be done. A consumer that has no `composer.lock`, and every consumer of a `patches-*` release, is listed as an issue only, with the reason. The summary also names what would be closed and what would be left open. A consumer listed for a pull request can still end as an issue only: the dry run does not run `composer update`, so it cannot see an update that fails, leaves the package below the release, would move other packages, or may change `patches.lock.json`. A release that is a pre-release produces an empty list.
+Run the workflow with `dry-run: true` against a published release. The job summary lists every consumer with its old and new constraint and what would be done. A consumer that has no `composer.lock`, and every consumer of a `patches-*` release, is listed as an issue only, with the reason. The summary also names what would be closed and what would be left open; for a consumer listed for a pull request, that assumes it is opened. A consumer listed for a pull request can still end as an issue only: the dry run does not run `composer update`, so it cannot see an update that fails, leaves the package below the release, would move other packages, or may change `patches.lock.json`. A release that is a pre-release produces an empty list.
