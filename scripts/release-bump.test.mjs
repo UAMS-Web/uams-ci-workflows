@@ -156,6 +156,11 @@ function stand(over = {}) {
             const pulls = (links.pulls ?? []).map((__typename) => ({ author: { __typename } }))
             return json({ data: { repository: { issue: { editor: links.editor ? { __typename: links.editor } : null, linkedBranches: { totalCount: links.branches ?? 0 }, closedByPullRequestsReferences: { totalCount: pulls.length, nodes: pulls } } } } })
         }
+        if (path === '/graphql' && JSON.parse(init.body).query.includes('pullRequest(number:$n){editor')) {
+            const { o, r, n } = JSON.parse(init.body).variables
+            const editor = repos[`${o}/${r}`].pullEditors?.[n]
+            return json({ data: { repository: { pullRequest: { editor: editor ? { __typename: editor } : null } } } })
+        }
         if (method !== 'GET') log.push({ method, path, body: init.body ? JSON.parse(init.body) : undefined })
         if (path === '/graphql') {
             const q = JSON.parse(init.body).query
@@ -792,6 +797,16 @@ test('a person\'s comment or review on the pull request keeps it and its issue (
     }
     const bots = await applyOver({ issues: [oldIssue(3, 'v0.4.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] }, reviews: { 4: [{ user: { type: 'Bot' } }] } })
     assert.deepEqual(closed(bots.api), ['pulls/4', 'issues/3'])
+})
+
+test('a pull request body a person edited last keeps it and its issue (#301)', async () => {
+    const left = { issues: [oldIssue(3, 'v0.4.0')], pulls: [oldPull(4, 'v0.4.0')], commits: { 4: [commit(MAIL)] } }
+    const edited = await applyOver({ ...left, pullEditors: { 4: 'User' } })
+    assert.deepEqual(closed(edited.api), [])
+    assert.equal(edited.result.earlier, 'left #3 open, which someone has taken up')
+    assert.match(commentsOn(edited.api, 3)[0], /see #7, which moves/)
+    const byBot = await applyOver({ ...left, pullEditors: { 4: 'Bot' } })
+    assert.deepEqual(closed(byBot.api), ['pulls/4', 'issues/3'])
 })
 
 test('an issue body a person edited last counts as taken up (#298)', async () => {
