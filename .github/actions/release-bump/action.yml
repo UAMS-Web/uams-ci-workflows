@@ -57,6 +57,9 @@ outputs:
   refused:
     description: The repositories whose issue GitHub refused, separated by spaces. Written by `plan`, and empty when there is none.
     value: ${{ steps.run.outputs.refused }}
+  unclosed:
+    description: Repositories where `plan` could not close an earlier release's issue or pull request.
+    value: ${{ steps.run.outputs.unclosed }}
 
 runs:
   using: composite

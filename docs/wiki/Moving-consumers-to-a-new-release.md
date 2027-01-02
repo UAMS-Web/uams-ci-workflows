@@ -65,27 +65,20 @@ A release of a `patches-*` package gets an issue only in every consumer.
 
 ## Earlier releases
 
-When a release files or finds its issue or pull request in a consumer, the workflow closes its own open issue and pull request there for each earlier release of the same package, with a comment naming the newer one. Only what the App opened is closed. A pull request holding a commit the workflow did not make is left open, as is the issue it closes, and the job summary names it. A release published after a newer one closes nothing. The branches are left in place. It never merges.
+Once a release has its pull request in a consumer, or its issue where the consumer gets the issue only, the workflow closes its own open issue and pull request there for each earlier release of the same package, with a comment naming the newer issue. Where `composer update` fails or resolves below the release, nothing is closed: the earlier pull request is still a way to move. It never merges, and the branches are left in place.
 
-Each issue is of type Task, carries the `afk` and `dependencies` labels, and goes on the organization project as `Todo` (`In Progress` once its pull request is open). The pull request is opened ready from `bump/<package>-<version>` and closes the issue. The pull request carries the `dependencies` label. Where GitHub refuses that label, the issue is filed with `afk` alone, the pull request is left unlabeled, and the run log holds a warning; neither is lost.
+Only what the App opened is closed, and only what nobody has taken up:
 
-A second run does nothing in a repository that already has an open pull request for the version, and does not file an issue that is already open. A repository that has the branch but no open pull request is skipped with a warning that names the branch: open a pull request from it, or delete the branch and run the workflow again.
+- An issue with an assignee, a comment by a person, a linked branch, or an open pull request by a person stays open, with the App's pull request for it, and gets one comment for each newer release naming its issue.
+- A pull request holding a commit the workflow did not make stays open, as does its issue. So does one with 250 or more commits, which is as many as GitHub lists.
 
-A request that GitHub refuses fails the run and is named in the error. When it refuses an issue in one repository, the job summary marks that repository as failed, the other consumers are still moved, and the `Issues GitHub refused` job then fails the run. A `404` on filing an issue or opening a pull request means the App cannot reach that repository.
+A release that arrives while a newer one is open in a consumer files and opens nothing there. Releases of one package run one at a time.
 
-## Inputs
+A close that fails does not stop the others, and the run ends red. Running it again is safe: no comment is posted twice.
 
-| Name | Meaning |
-| --- | --- |
-| `package` | The Composer package name. Empty reads `uams-web/<repository name>`. |
-| `release-tag` | The release tag. Empty reads the tag of the `release` event. |
-| `client-id-variable` | The name of the variable that holds the App's Client ID. Default `RELEASE_BUMP_APP_CLIENT_ID`. |
-| `app-private-key-secret` | The name of the secret that holds the App's key. Default `RELEASE_BUMP_APP_PRIVATE_KEY`. |
-| `issue-only-repositories` | Repositories that get an issue and never a pull request, by name or full name. |
-| `dry-run` | `true` prints what would be filed, opened and closed in the job summary, and writes nothing. |
-| `project-number` | The organization project the issues are added to. Default `1`. |
-| `packagist-wait-minutes` | Minutes to wait for Packagist before the run fails. Default `10`. |
-| `pull-request-assignee` | The login assigned to each pull request. Empty assigns nobody. |
+## Moves of `statamic/cms`
+
+A package can require a `statamic/cms` that the consumer's lock does not hold yet. Composer keeps to any rule the consumer's own `composer.json` sets. Without one, a pull request is opened only when `statamic/cms` moves by a patch release; a minor or major move gets the issue only, which says so.
 
 ## Checking a release before it matters
 
