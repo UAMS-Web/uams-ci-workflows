@@ -197,3 +197,22 @@ test('a line in a closing diff that looks like a mutant line is not counted', ()
         `  ${'-'.repeat(100)}\n   UNTESTED  ${WS}/inc/a.php  > Line 6: IfNegated - ID: abc\n  - Line 7: IfNegated\n  + Line 8: IfNegated\n  Mutations: 1 untested, 1 tested\n`
     assert.match(perFile(summarize(log).summary), /^\| `inc\/a\.php` \| 2 \| 1 \| 1 \| 0 \| 0 \| 50\.00% \|$/m)
 })
+
+// patches-pest-plugin-mutate v1.8.0 prints a closing block per timed-out mutant (UAMS-Web/uams-ci-workflows#311).
+test('a compact log places each timed-out mutant by its TIMEOUT block and leaves no note', () => {
+    const r = summarize(`  5 Mutations for 2 Files created\n  ..tt.\n` + block('TIMEOUT', 'inc/a.php', 9, 'PlusToMinus', '16293dfafaab3e28') + block('TIMEOUT', 'inc/b.php', 4, 'RemoveMethodCall', 'd41c4f76ad3c96f2') + `  Mutations: 2 timeout, 3 tested\n`)
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.summary, /^\| `inc\/a\.php` \| 0 \| 0 \| 1 \|$/m)
+    assert.match(r.summary, /^\| `inc\/b\.php` \| 0 \| 0 \| 1 \|$/m)
+    assert.match(r.summary, /^\| \*\*Total\*\* \| \*\*0\*\* \| \*\*0\*\* \| \*\*2\*\* \|$/m)
+    assert.doesNotMatch(r.summary, /have no file in the log/)
+})
+
+test('a timed-out mutant with both a line and a TIMEOUT block is counted once', () => {
+    const log = WITH_FINDINGS.replace(`  Mutations: 1 untested`, block('TIMEOUT', 'inc/b.php', 4, 'RemoveMethodCall', '0123456789abcdef') + `  Mutations: 1 untested`)
+    const r = summarize(log)
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.summary, /^\| `inc\/b\.php` \| 0 \| 1 \| 1 \|$/m)
+    assert.match(r.summary, /^\| \*\*Total\*\* \| \*\*1\*\* \| \*\*3\*\* \| \*\*1\*\* \|$/m)
+    assert.equal(r.summary.split('### Mutants per file')[1], summarize(WITH_FINDINGS).summary.split('### Mutants per file')[1])
+})
