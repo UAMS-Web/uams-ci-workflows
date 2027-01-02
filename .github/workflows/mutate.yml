@@ -1469,9 +1469,10 @@ jobs:
 
       # Where the mutants that did not die are, per file, in the job summary (UAMS-Web/uams-ci-workflows#89). Pest prints
       # an untested (surviving) or uncovered mutant as `UNTESTED|UNCOVERED <path>  > Line N: Mutator - ID: ...` in its
-      # closing summary, and a timed-out one only as `t Line N: Mutator` under the `RUN <path>` heading of its file, so the
-      # first two are read from the summary blocks and the third from the headings. A compact printer prints neither
-      # heading nor line, which leaves timed-out mutants to the totals; the note under the table says how many. This step
+      # closing summary, and a timed-out one as `t Line N: Mutator` under the `RUN <path>` heading of its file, so the
+      # first two are read from the summary blocks and the third from the headings, or from its own `TIMEOUT` block where
+      # patches-pest-plugin-mutate prints one. A compact printer prints neither heading nor line, so on an older package it
+      # leaves timed-out mutants to the totals; the note under the table says how many. This step
       # only reads the log: what fails the run is the check step above and `--min=100`.
       - name: Summarize the mutants that did not die
         if: always() && steps.select.outputs.mode != 'none' && steps.changed.outputs.none-left != 'true'
@@ -1493,7 +1494,19 @@ jobs:
               if (kind == "UNTESTED") u[p]++; else c[p]++
               seen[p] = 1; next
             }
-            END { for (f in seen) printf "%d\t%s\t%d\t%d\t%d\n", u[f] + c[f] + t[f], f, u[f], c[f], t[f] }
+            /^[ \t]*TIMEOUT[ \t]+.*> Line [0-9]+:/ {
+              p = $0
+              sub(/^[ \t]*TIMEOUT[ \t]+/, "", p); sub(/[ \t]+> Line [0-9]+:.*$/, "", p); p = rel(p)
+              tb[p]++; seen[p] = 1; next
+            }
+            END {
+              for (f in seen) {
+                # The same timeout is a `t` line and, from patches-pest-plugin-mutate v1.8.0, a closing block, so the larger
+                # count is used (UAMS-Web/uams-ci-workflows#311).
+                if (tb[f] > t[f]) t[f] = tb[f]
+                printf "%d\t%s\t%d\t%d\t%d\n", u[f] + c[f] + t[f], f, u[f], c[f], t[f]
+              }
+            }
           ' | sort -t "$(printf '\t')" -k1,1nr -k2,2)
           timeouts=$(printf '%s\n' "$clean" | sed -n 's/.*[^0-9]\([0-9][0-9]*\) timeout.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')
           # One line per `RUN` heading, from the per-mutant lines under it (UAMS-Web/uams-ci-workflows#96): file, tested, untested, uncovered, timed out.
@@ -1504,7 +1517,7 @@ jobs:
           perfile=$(printf '%s\n' "$clean" | awk -v ws="$WORKSPACE/" -v ok="$tested_mark" -v bad="$failed_mark" '
             function rel(p) { if (index(p, ws) == 1) p = substr(p, length(ws) + 1); return p }
             /^[ \t]*RUN[ \t]+/ { file = $0; sub(/^[ \t]*RUN[ \t]+/, "", file); file = rel(file); inrun = 1; seen[file] = 1; next }
-            /^[ \t]*(UNTESTED|UNCOVERED)[ \t]/ || /^[ \t]*Mutations:/ { inrun = 0; next }
+            /^[ \t]*(UNTESTED|UNCOVERED|TIMEOUT)[ \t]/ || /^[ \t]*Mutations:/ { inrun = 0; next }
             inrun && $0 ~ ("^[ \\t]*(" ok "|" bad "|-|t) Line [0-9]+:") {
               if ($1 == ok) a[file]++; else if ($1 == bad) b[file]++; else if ($1 == "-") c[file]++; else d[file]++
               next
