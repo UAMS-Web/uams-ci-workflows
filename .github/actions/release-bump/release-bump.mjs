@@ -411,12 +411,20 @@ async function takenUp(api, repo, issue) {
     return (links.editor && links.editor.__typename !== 'Bot') || links.linkedBranches.totalCount > 0 || pulls.totalCount > pulls.nodes.length || pulls.nodes.some((p) => p.author?.__typename !== 'Bot')
 }
 
-/** Whether a person has commented on or reviewed a pull request. Their commits are read separately. */
+/** Whether a person has edited the body of, commented on or reviewed a pull request. Their commits are read separately. */
 async function pullTakenUp(api, repo, number) {
     for (const path of [`issues/${number}/comments`, `pulls/${number}/comments`, `pulls/${number}/reviews`]) {
         if ((await api.list(`/repos/${repo}/${path}`)).some(byPerson)) return true
     }
-    return false
+    const [owner, name] = repo.split('/')
+    const found = await api.send('POST', '/graphql', {
+        query: `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){editor{__typename}}}}`,
+        variables: { o: owner, r: name, n: number },
+    })
+    const pull = found?.data?.repository?.pullRequest
+    if (found?.errors || !pull) throw new HttpError('POST', '/graphql', 200, `the editor of #${number} could not be read: ${JSON.stringify(found?.errors ?? found).slice(0, 200)}`)
+    // Ticking a box in the body is an edit, and often the first sign that someone is on it.
+    return Boolean(pull.editor) && pull.editor.__typename !== 'Bot'
 }
 
 /** GitHub lists no more than this many of a pull request's commits, so a list this long may be incomplete. */

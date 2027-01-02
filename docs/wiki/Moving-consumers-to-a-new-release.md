@@ -69,7 +69,7 @@ Once a release has its pull request in a consumer, the workflow closes its own o
 
 Only what the App opened is closed, and only what nobody has taken up:
 
-- An issue with an assignee, a comment by a person, a body a person edited last, a linked branch, or an open pull request by a person stays open, with the App's pull request for it, and gets one comment for each newer release naming its issue. So does an issue whose pull request from the App has a person's comment or review.
+- An issue with an assignee, a comment by a person, a body a person edited last, a linked branch, or an open pull request by a person stays open, with the App's pull request for it, and gets one comment for each newer release naming its issue. So does an issue whose pull request from the App has a person's comment or review, or a body a person edited last, such as a ticked checkbox.
 - A pull request holding a commit the workflow did not make stays open, as does its issue. So does one with 250 or more commits, which is as many as GitHub lists.
 
 A release that arrives while a newer one is open in a consumer files and opens nothing there. Releases of one package run one at a time.
