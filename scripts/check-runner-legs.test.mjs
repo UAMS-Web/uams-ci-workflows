@@ -2,15 +2,19 @@
 // run on 7b964ac4fd546666e2822735a153e652ebb6c893, its caller workflow at that commit, and `ci.yml` at
 // v0.10.1, the tag that caller pins. The planted mismatches are edits of that run's check run names.
 
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, symlinkSync, realpathSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, symlinkSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { parseWorkflow, parseCallerInputs, parseNamesFile, compareLegs, conditionHolds, expectedRunners, nestedReader } from './check-runner-legs.mjs'
 import { jobBlocks } from './php-pin.mjs'
+
+// Every folder the tests make goes in here, so one hook removes them, also after a failed test (#305).
+const scratch = mkdtempSync(join(tmpdir(), 'runner-legs-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
 
 /** Each job of a workflow with an `os:` matrix, as [job id, the matrix value as written]. */
 const jobMatrices = (text) => Object.entries(jobBlocks(text)).flatMap(([id, job]) => {
@@ -239,7 +243,7 @@ test('the caller parser reads the `with:` of the named job only', () => {
 const run = (args) => spawnSync(process.execPath, [join(here, 'check-runner-legs.mjs'), ...args], { encoding: 'utf8' })
 
 test('started through a symbolic link, the command still runs main() and refuses with 2 on missing arguments', (t) => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'runner-legs-link-')))
+    const dir = realpathSync(mkdtempSync(join(scratch, 'link-')))
     const real = join(dir, 'real')
     const link = join(dir, 'link')
     mkdirSync(real)
@@ -258,7 +262,7 @@ test('started through a symbolic link, the command still runs main() and refuses
 })
 
 test('the command exits 0 on the real run, 1 on a planted mismatch, 2 on nothing to compare', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'runner-legs-'))
+    const dir = mkdtempSync(join(scratch, 'names-'))
     const narrowed = join(dir, 'narrowed.txt')
     writeFileSync(narrowed, realNames.filter((n) => n !== 'checks / Pest (macos-latest)').join('\n'))
     const empty = join(dir, 'empty.txt')
@@ -435,7 +439,7 @@ test('a check run file line reads its conclusion after a tab, and a bare line re
 })
 
 test('the command reads conclusions from a names file: 0 with them, 1 with them dropped', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'runner-legs-'))
+    const dir = mkdtempSync(join(scratch, 'names-'))
     const bare = join(dir, 'bare.txt')
     writeFileSync(bare, acRuns.map((cr) => cr.name).join('\n'))
     const base = ['--workflow', join(fixtures, 'ci-v0.20.0.yml'), '--caller', acCallerPath, '--names']

@@ -2,9 +2,9 @@
 // the GitHub and Packagist APIs, and the text of `.github/workflows/release-bump.yml` (UAMS-Web/uams-ci-workflows#214).
 // No network call, no Composer.
 
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,10 @@ import {
     apply, branchName, dependencyClosure, isPrerelease, issueBody, issueTitle, lockChanges, main, patchesReason, phpMinor, plan, pullRequestBody,
     replaceConstraint, rewriteConstraint, waitForPackagist,
 } from '../.github/actions/release-bump/release-bump.mjs'
+
+// Every folder the tests make goes in here, so one hook removes them, also after a failed test (#305).
+const scratch = mkdtempSync(join(tmpdir(), 'release-bump-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const workflow = readFileSync(join(root, '.github', 'workflows', 'release-bump.yml'), 'utf8').replace(/\r\n/g, '\n')
@@ -276,7 +280,7 @@ test('a repository whose root cannot be listed stops the plan rather than readin
 
 test('the dry-run summary says what only the move step decides, and only when a pull request is planned (#263)', async () => {
     const summaryOf = async (repos, dryRun) => {
-        const dir = mkdtempSync(join(tmpdir(), 'release-bump-summary-'))
+        const dir = mkdtempSync(join(scratch, 'summary-'))
         const file = join(dir, 'summary.md')
         const env = { GH_TOKEN: 't', PACKAGE: PKG, RELEASE_TAG: 'v0.4.2', PRERELEASE: 'false', ORGANIZATION: 'UAMS-Web', SELF_REPOSITORY: 'UAMS-Web/aether-people', DRY_RUN: String(dryRun), GITHUB_STEP_SUMMARY: file }
         await main('plan', env, stand({ repos }))
@@ -387,7 +391,7 @@ test('a Packagist request that fails is one attempt, and the last failure is nam
 
 /** A checked-out consumer in a scratch directory, with `composer` and `git` stood in for. */
 function consumerDir({ lock, composer, patches = false }) {
-    const dir = mkdtempSync(join(tmpdir(), 'release-bump-'))
+    const dir = mkdtempSync(join(scratch, 'consumer-'))
     writeFileSync(join(dir, 'composer.json'), composer)
     if (lock) writeFileSync(join(dir, 'composer.lock'), JSON.stringify(lock))
     if (patches) writeFileSync(join(dir, 'patches.lock.json'), typeof patches === 'string' ? patches : '{}')
