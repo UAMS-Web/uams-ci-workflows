@@ -384,7 +384,6 @@ const fallbacks = [
     ['an unreadable base report', { cached: '<?php return 1;' }, /The base report could not be read/],
     ['a test class with no file', { cached: gone }, /names a test class with no file/],
     ['no test for the changed file', { cached: report({}, []) }, /No test file ran a changed file/],
-    ['failing chosen tests', { command: 'false &&' }, /failed on the chosen tests/],
     ['an unreadable new report', { fresh: '<?php return 1;' }, /new coverage report could not be read/],
     ['no PHPUnit configuration', { change: (dir, git) => (editAlpha(dir), git('rm', '-q', 'phpunit.xml')) }, /no phpunit\.xml/],
 ]
@@ -402,6 +401,31 @@ for (const [name, options, why] of fallbacks) {
         assert.match(on.summary, /^- `app\/Alpha\.php`$/m)
 
         const off = run({ change: editAlpha, paths: 'app/Alpha.php', ...options })
+        assert.equal(off.status, 0, off.out)
+        assert.match(off.out, /runs its own initial suite/)
+        assert.equal(off.output, '')
+        assert.equal(off.summary, '')
+    })
+}
+
+// Chosen tests that fail, and a command out of time (`timeout` exits 124), with what the error calls each
+const broken = [
+    ['failing chosen tests', 'printf \'  \\033[41m FAILED \\033[0m  Tests\\\\Feature\\\\AlphaTest > it works   \\n\'; false &&', /failed on the chosen tests, so nothing was mutated: app\/Alpha\.php app\/Beta\.php\. Failing: Tests\\Feature\\AlphaTest > it works$/m],
+    ['a command out of time', 'exit 124;', /ran out of time on the chosen tests, so nothing was mutated: app\/Alpha\.php app\/Beta\.php$/m],
+]
+
+for (const [name, command, why] of broken) {
+    test(`with ${name}, the input on fails the job and says nothing was mutated, and off runs the whole suite`, () => {
+        const on = run({ change: both, paths: 'app/Alpha.php,app/Beta.php', command, uncovered: true })
+        assert.equal(on.status, 1, on.out)
+        assert.match(on.out, /^::error title=Nothing was mutated::/m)
+        assert.match(on.out, why)
+        assert.equal(on.output, 'none-left=true\n')
+        assert.equal(on.env, '')
+        assert.match(on.summary, /^### Nothing was mutated/)
+        assert.match(on.summary, /^- `app\/Beta\.php`$/m)
+
+        const off = run({ change: both, paths: 'app/Alpha.php,app/Beta.php', command })
         assert.equal(off.status, 0, off.out)
         assert.match(off.out, /runs its own initial suite/)
         assert.equal(off.output, '')
