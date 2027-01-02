@@ -367,14 +367,30 @@ async function placeOnBoard(api, org, number, issueNodeId, status, warn) {
     }
 }
 
-async function fileIssue(api, o, repo, body) {
-    const issue = await api.send('POST', `/repos/${repo}/issues`, {
-        title: issueTitle(o.pkg, o.tag),
-        body,
-        labels: ['afk'],
-        type: 'Task',
-    })
-    return issue
+/** The label that puts a bump beside the other dependency updates. */
+const DEPENDENCIES = 'dependencies'
+
+async function fileIssue(api, o, repo, body, warn) {
+    const file = (labels) => api.send('POST', `/repos/${repo}/issues`, { title: issueTitle(o.pkg, o.tag), body, labels, type: 'Task' })
+    try {
+        return await file(['afk', DEPENDENCIES])
+    } catch (error) {
+        // GitHub's documentation does not say what an unknown label name does. A 422 wrote nothing, so filing again
+        // without the label cannot file a second issue.
+        if (error.status !== 422) throw error
+        warn(`${repo}: the issue was refused with the \`${DEPENDENCIES}\` label, so it is filed without it: ${error.message.replace(/\s+/g, ' ')}`)
+        return file(['afk'])
+    }
+}
+
+/** Labels the pull request. A refusal is a warning: the pull request is open either way. */
+async function labelPullRequest(api, repo, number, warn) {
+    try {
+        await api.send('POST', `/repos/${repo}/issues/${number}/labels`, { labels: [DEPENDENCIES] })
+    } catch (error) {
+        if (!(error instanceof HttpError)) throw error
+        warn(`${repo}: pull request #${number} was not labeled \`${DEPENDENCIES}\`: ${error.message.replace(/\s+/g, ' ')}`)
+    }
 }
 
 // ---------------------------------------------------------------- the modes
@@ -436,7 +452,7 @@ export async function plan(o, deps) {
                 const body = issueBody({ ...o, ...row, section: need.section, crossing: verdict.crossing ?? null, reason })
                 let issue
                 try {
-                    issue = await fileIssue(api, o, repo.full_name, body)
+                    issue = await fileIssue(api, o, repo.full_name, body, deps.warn)
                 } catch (error) {
                     // One repository the App cannot write to does not hold back the others. The workflow's last job fails for it.
                     if (!(error instanceof HttpError)) throw error
@@ -491,7 +507,7 @@ export async function apply(o, deps) {
 
     const issueOnly = async (reason) => {
         const number = found.issue?.number ?? (await (async () => {
-            const issue = await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason }))
+            const issue = await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason }), deps.warn)
             await placeOnBoard(api, o.org, o.project, issue.node_id, 'Todo', deps.warn)
             return issue.number
         })())
@@ -521,7 +537,7 @@ export async function apply(o, deps) {
         return restore(deps, o, original, lockBefore, issueOnly, `the update would also move ${names}, which are not \`${o.pkg}\` or its own dependencies`)
     }
 
-    const issue = found.issue ?? (await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason: null })))
+    const issue = found.issue ?? (await fileIssue(api, o, consumer.repository, issueBody({ ...details, tag: o.tag, pkg: o.pkg, releaseUrl, reason: null }), deps.warn))
     if (!found.issue) await placeOnBoard(api, o.org, o.project, issue.node_id, 'In Progress', deps.warn)
     const branch = branchName(o.pkg, o.tag)
     const message = `build: move \`${o.pkg}\` to ${cleanVersion(o.tag)}`
@@ -536,6 +552,7 @@ export async function apply(o, deps) {
         draft: false,
         body: pullRequestBody({ ...details, pkg: o.pkg, tag: o.tag, releaseUrl, issue: issue.number, changed: diff.changed }),
     })
+    await labelPullRequest(api, consumer.repository, pr.number, deps.warn)
     if (o.assignee) await api.send('POST', `/repos/${consumer.repository}/issues/${pr.number}/assignees`, { assignees: [o.assignee] })
     return { outcome: 'pull-request', issue: issue.number, pullRequest: pr.number }
 }

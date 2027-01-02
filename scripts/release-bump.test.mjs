@@ -172,6 +172,7 @@ function stand(over = {}) {
         if (m && method === 'POST') return json({ number: 7, node_id: 'N' }, 201)
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/pulls$/.exec(path)
         if (m && method === 'POST') return json({ number: 8 }, 201)
+        if (/^\/repos\/UAMS-Web\/[^/]+\/issues\/8\/labels$/.test(path) && method === 'POST') return json([], 200)
         m = /^\/repos\/(UAMS-Web\/[^/]+)\/issues\/8\/assignees$/.exec(path)
         if (m && method === 'POST') return json({}, 201)
         throw new Error(`unrouted ${method} ${path}`)
@@ -279,7 +280,7 @@ test('a live plan files the issue-only issue and queues the rest with their PHP'
     const posts = api.log.filter((e) => e.path.endsWith('/issues'))
     assert.equal(posts.length, 1)
     assert.match(posts[0].path, /uams-statamic/)
-    assert.deepEqual([posts[0].body.labels, posts[0].body.type, posts[0].body.assignees], [['afk'], 'Task', undefined])
+    assert.deepEqual([posts[0].body.labels, posts[0].body.type, posts[0].body.assignees], [['afk', 'dependencies'], 'Task', undefined])
     assert.equal(api.log.filter((e) => e.path === '/graphql').length, 3)
     assert.ok(!api.log.some((e) => /merge/.test(e.path)))
 })
@@ -476,6 +477,32 @@ test('a board failure is a warning, never a lost pull request', async () => {
     assert.equal(result.outcome, 'pull-request')
     assert.equal(api.warnings.length, 1)
     assert.match(api.warnings[0], /not placed on project 1/)
+})
+
+// ---------------------------------------------------------------- labels (#297)
+
+const AFTER = pkgs([PKG, '0.4.2', { 'uams-web/shared': '^1.1' }], ['uams-web/shared', '1.1.0'], ['laravel/framework', '12.0.0'])
+
+test('the issue carries `afk` and `dependencies`, and the pull request `dependencies` (#297)', async () => {
+    const { api } = await runApply({ lockAfter: AFTER })
+    assert.deepEqual(api.log.find((e) => e.path.endsWith('/issues')).body.labels, ['afk', 'dependencies'])
+    assert.deepEqual(api.log.find((e) => e.path.endsWith('/issues/8/labels'))?.body, { labels: ['dependencies'] })
+})
+
+/** `api.fetch`, answering 422 to a write whose labels include `dependencies`. */
+const refusesLabel = (api) => (url, init) =>
+    init?.method === 'POST' && JSON.parse(init.body ?? '{}').labels?.includes('dependencies')
+        ? (api.log.push({ method: 'POST', path: url, refused: true }), Promise.resolve({ ok: false, status: 422, text: async () => '{"message":"Validation Failed"}' }))
+        : api.fetch(url, init)
+
+test('a repository that refuses the label still gets its issue and its pull request, with a warning for each (#297)', async () => {
+    const dir = consumerDir({ lock: LOCK_BEFORE, composer: COMPOSER })
+    const api = stand({ repos: { 'UAMS-Web/aether-seo': repo('aether-seo', {}) } })
+    const t = tools(dir, { lockAfter: AFTER })
+    const result = await apply({ ...options(), consumer: ENTRY, dir, assignee: '', gitName: 'b', gitEmail: 'b@e.test' }, { ...api, fetch: refusesLabel(api), exec: t.exec })
+    assert.deepEqual(result, { outcome: 'pull-request', issue: 7, pullRequest: 8 })
+    assert.deepEqual(api.log.filter((e) => e.path.endsWith('/issues') && !e.refused).map((e) => e.body.labels), [['afk']])
+    assert.equal(api.warnings.length, 2)
 })
 
 // ---------------------------------------------------------------- the workflow

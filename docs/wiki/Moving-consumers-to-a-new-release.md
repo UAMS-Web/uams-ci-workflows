@@ -57,7 +57,7 @@ The constraint is rewritten to the release:
 
 Then `composer update <package> --with-dependencies --no-install` runs on a runner with the consumer's PHP (`config.platform.php`, else 8.4). The lock may move only that package and the packages it requires. When it moves anything else, the issue says which packages, and no pull request is opened. The same holds for a constraint of a shape the table does not cover, a consumer with no `composer.lock`, a failed update, and a consumer that carries `patches.lock.json`, whose relock this workflow does not do.
 
-Each issue is of type Task, carries the `afk` label, and goes on the organization project as `Todo` (`In Progress` once its pull request is open). The pull request is opened ready from `bump/<package>-<version>` and closes the issue.
+Each issue is of type Task, carries the `afk` and `dependencies` labels, and goes on the organization project as `Todo` (`In Progress` once its pull request is open). The pull request is opened ready from `bump/<package>-<version>` and closes the issue. The pull request carries the `dependencies` label. Where GitHub refuses that label, the issue is filed with `afk` alone, the pull request is left unlabeled, and the run log holds a warning; neither is lost.
 
 A second run does nothing in a repository that already has an open pull request for the version, and does not file an issue that is already open. A repository that has the branch but no open pull request is skipped with a warning that names the branch: open a pull request from it, or delete the branch and run the workflow again.
 
